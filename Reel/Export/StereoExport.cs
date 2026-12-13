@@ -42,7 +42,7 @@ internal static class StereoExport
         IProgress<TimeSpan> progress,CancellationToken token) => Task.Run(async ()=>
     {
         if(source.BluRayPlaylist is not int number)throw new InvalidDataException(NoStereo);
-        MediaExport.ValidateSource(source);
+        MediaExport.ValidateSource(source,stereo:true);
         string mode=layout switch
         {
             StereoLayout.FullSbs=>"full",StereoLayout.HalfSbs=>"half",
@@ -62,7 +62,7 @@ internal static class StereoExport
         using var title=File.OpenRead(playlist);
         await VerifyPairAsync(tool.Name,playlist,token);
         token.ThrowIfCancellationRequested();
-        MediaExport.ValidateSource(source);
+        MediaExport.ValidateSource(source,stereo:true);
 
         // A private work directory keeps partial output and the encoder's resume data
         // together. Publish only by a same-volume, non-replacing rename.

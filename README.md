@@ -2,7 +2,7 @@
 
 Reel plays local video, music, DVDs and compatible Blu-ray titles in a native Windows desktop app. Drag in an MKV, open a disc or queue a folder. The picture stays clear of ads and pop-ups, even on pause.
 
-**[Download Reel 1.2.0 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.2.0/Reel-1.2.0-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.2.0) · [Build from source](#build-from-source)
+**[Download Reel 1.3.0 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.0/Reel-1.3.0-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.0) · [Build from source](#build-from-source)
 
 [![Reel fullscreen playing a sunset animation with the compact timeline, chapter controls and subtitles at the bottom](docs/assets/reel-fullscreen.png)](https://bobworks-xr.github.io/reel-media-player/)
 
@@ -28,19 +28,22 @@ You can play local media offline after setup. Keep the Reel folder together when
 
 ## Export
 
-Choose **Media → Export** or press **Ctrl+E**. Select a local file or a complete unprotected DVD or Blu-ray folder. If a physical drive is in use, press **Ctrl+S** first, then select the drive in **Disc or folder**. Pick a DVD title or Blu-ray playlist, select the output format and save to a new filename on your PC or a network share. Existing files are preserved.
+Press **Ctrl+S** to stop disc playback, then **Ctrl+E** to open **Media → Export**. Choose a local file, an optical drive or a complete unprotected disc folder. Choose a DVD title or Blu-ray playlist. Reel lists the longest Blu-ray playlists first and shows the runtime and chapter count so you can check the cut. Choose a new filename on your PC or network share. Existing files are preserved.
+
+**For a 4K Blu-ray backup**, choose **Disc or folder**, select the drive and use **MKV · Original quality**. Reel tries the selected playlist through FFmpeg and the local playback libraries. It checks the output duration against the playlist and rejects detected read errors before publishing the file. An optical drive can keep retrying a damaged area after you press Cancel.
 
 | Output | How it works | Optional tools |
 | --- | --- | --- |
-| **MKV** | Remux compatible tracks without re-encoding. This keeps the original compressed video, including HEVC. Chapters depend on what the input reader exposes. | FFmpeg and FFprobe |
+| **MKV** | Remux compatible video, audio and subtitles without re-encoding. Keep the original HEVC video and Blu-ray playlist chapters. | FFmpeg and FFprobe |
 | **MP4** | Encode the first video track as 8-bit H.264 and audio as AAC. Subtitles are omitted. Use MKV for original HDR video. | FFmpeg and FFprobe |
 | **3D MKV** | Decode both MVC views from a 3D Blu-ray playlist. Choose full or half side-by-side (SBS), or full or half over-under (OU, also called top-and-bottom). | bdtools 0.22.0 |
 
 **Tools for export**
 
-- For MKV and MP4, get a [Windows FFmpeg build](https://ffmpeg.org/download.html#build-windows) with FFprobe, libx264 and AAC. DVD and Blu-ray inputs need the [dvdvideo demuxer](https://ffmpeg.org/ffmpeg-formats.html#dvdvideo) and [Blu-ray protocol](https://ffmpeg.org/ffmpeg-protocols.html#bluray) respectively. Put `ffmpeg.exe` and `ffprobe.exe` together beside Reel.exe or in one directory on PATH.
+- For MKV and MP4, use a standalone [Windows FFmpeg build](https://ffmpeg.org/download.html#build-windows) with FFprobe, libx264 and AAC. DVD and Blu-ray inputs need the [dvdvideo demuxer](https://ffmpeg.org/ffmpeg-formats.html#dvdvideo) and [Blu-ray protocol](https://ffmpeg.org/ffmpeg-protocols.html#bluray) respectively. Put `ffmpeg.exe` and `ffprobe.exe` together beside Reel.exe or in one directory on PATH. When reading an AACS disc with tools on PATH, Reel temporarily stages both executables next to copies of its verified playback libraries. No MakeMKV installation is required.
 - For 3D, download **bdtools_0.22.0_windows_amd64.zip** from [bdtools v0.22.0](https://github.com/brunoga/bdtools/releases/tag/v0.22.0) and extract `bdtools.exe` next to Reel.exe. Reel checks the executable digest and requires a real MVC dependent view. A 2D playlist won't produce a 3D file.
-- Export is for unprotected media you have permission to copy. No export utilities are included in the playback download. Physical 3D media, full-length stereo conversion and network-share writes remain unverified. See [export tests](tests/Export/README.md) and [3D verification](tests/Stereo/README.md).
+- Only export media you have permission to copy. For physical Blu-rays with AACS, MKV and MP4 export depends on a working reader, drive, playback configuration and readable disc. Reel supplies no disc keys. Full-length export of a protected UHD disc remains unverified. Protected folders, CSS DVDs, BD+ and protected 3D export are unsupported.
+- Export tools are separate downloads. Physical 3D discs, full-length stereo conversion and network-share writes remain unverified. See [export tests](tests/Export/README.md) and [3D verification](tests/Stereo/README.md).
 
 ## Shortcuts
 

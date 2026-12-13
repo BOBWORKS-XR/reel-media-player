@@ -262,6 +262,11 @@ internal sealed partial class MainWindow
                 var choices=exportWindow!.Controls.OfType<ComboBox>().ToArray();
                 await Until(()=>choices.Any(c=>c.Items.Count==6),"two standard and four 3D options");
                 Check(choices.Any(b=>b.SelectedItem?.ToString()?.Contains("00000.mpls")==true),"playlist name mapped to source");
+                Check(choices.Any(b=>b.SelectedItem?.ToString() is string t && t.Contains("0:03:12") && t.Contains("4 chapters")),
+                    "playlist duration and chapter count shown");
+                using var preview=new Bitmap(exportWindow.Width,exportWindow.Height);
+                exportWindow.DrawToBitmap(preview,new Rectangle(Point.Empty,exportWindow.Size));
+                preview.Save(Path.Combine(WindowTest.Target,"disc-export.png"));
             }
             finally{exportWindow?.Close();}
             await Until(()=>exportWindow==null,"close disc export");

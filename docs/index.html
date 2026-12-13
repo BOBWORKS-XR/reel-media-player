@@ -41,9 +41,9 @@
       "description": "A free, open-source media player for Windows with DVD, Blu-ray, local video and audio playback.",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "Windows x64",
-      "softwareVersion": "1.2.0",
+      "softwareVersion": "1.3.0",
       "url": "https://bobworks-xr.github.io/reel-media-player/",
-      "downloadUrl": "https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.2.0/Reel-1.2.0-win-x64.zip",
+      "downloadUrl": "https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.0/Reel-1.3.0-win-x64.zip",
       "screenshot": "https://bobworks-xr.github.io/reel-media-player/assets/reel-windows.png",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -69,10 +69,10 @@
         <p class="eyebrow">Open source <span>·</span> Windows x64</p>
         <h1 id="headline">Play discs<br> and files<br> <em>on Windows.</em></h1>
         <p class="summary">Reel is a free media player for DVDs, Blu-rays, MKV, MP4 and music. No accounts, subscriptions or ads, even when you pause.</p>
-        <a class="download" href="https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.2.0/Reel-1.2.0-win-x64.zip">
+        <a class="download" href="https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.0/Reel-1.3.0-win-x64.zip">
           <span aria-hidden="true">↓</span> Download for Windows
         </a>
-        <p class="caption"><a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.2.0">v1.2.0</a> · Unsigned ZIP · <a href="#start">First launch setup</a></p>
+        <p class="caption"><a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.0">v1.3.0</a> · Unsigned ZIP · <a href="#start">First launch setup</a></p>
       </div>
       <fieldset class="gallery">
         <legend class="hidden">Choose a Reel screenshot</legend>
@@ -152,13 +152,14 @@
           <p>Reel uses LibVLC to play formats including MKV, MP4, MOV, WebM, MP3 and FLAC. It requests hardware decoding for supported video, including 4K HEVC. Performance depends on your GPU, drivers and the file.</p>
         </details>
         <details>
-          <summary>Can I export a video or 3D Blu-ray?</summary>
-          <p>Choose <strong>Media → Export</strong> or press <kbd>Ctrl</kbd> + <kbd>E</kbd>. Local video export uses optional FFmpeg and FFprobe tools to remux into MKV or encode H.264 video and AAC audio in MP4.</p>
-          <p>For unprotected MVC Blu-ray, the optional Windows AMD64 build of <code>bdtools.exe</code> 0.22.0 supports full or half side-by-side (SBS) and over-under (OU) MKV. Reel does not export protected media. <a href="https://github.com/BOBWORKS-XR/reel-media-player#export">Read the export instructions</a>.</p>
+          <summary>Can I export a Blu-ray or 4K UHD title to MKV or MP4?</summary>
+          <p>Stop playback, press <kbd>Ctrl</kbd> + <kbd>E</kbd> and choose the drive. Use the playlist length and chapter count to find your title. MKV preserves the original video, including HEVC. MP4 converts to H.264 and AAC. Both use separate FFmpeg and FFprobe tools.</p>
+          <p>Only copy media you have permission to export. Physical AACS discs require a compatible drive and working playback configuration. A complete protected UHD export remains unverified. Reel includes no disc keys and does not require MakeMKV.</p>
+          <p>For unprotected 3D MVC Blu-ray, the optional Windows AMD64 build of <code>bdtools.exe</code> 0.22.0 supports full or half side-by-side (SBS) and over-under (OU) MKV. <a href="https://github.com/BOBWORKS-XR/reel-media-player#export">Read the export instructions</a>.</p>
         </details>
         <details>
           <summary>How can I verify the download?</summary>
-          <p>The Windows ZIP is unsigned. Compare its SHA-256 hash with the checksum on the <a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.2.0">GitHub release</a>. You can also review the <a href="https://github.com/BOBWORKS-XR/reel-media-player#build-from-source">source code and build instructions</a> and build Reel yourself.</p>
+          <p>The Windows ZIP is unsigned. Compare its SHA-256 hash with the checksum on the <a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.0">GitHub release</a>. You can also review the <a href="https://github.com/BOBWORKS-XR/reel-media-player#build-from-source">source code and build instructions</a> and build Reel yourself.</p>
         </details>
       </div>
     </section>

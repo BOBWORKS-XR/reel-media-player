@@ -141,6 +141,9 @@ public static class Discs
         throw new InvalidDataException("No DVD-Video, Blu-ray or audio CD found. For a data disc, choose Open File.");
     }
 
+    internal static bool TrustedOpticalRuntime() =>
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "libaacs.dll")) && !ExternalProviderPresent();
+
     // libbluray 1.4.1 disc/{aacs,bdplus}.c and file/dl_win32.c. Check the
     // normal x64 override and DLL search locations before opening marked media.
     private static bool ExternalProviderPresent()

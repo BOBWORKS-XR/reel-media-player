@@ -20,7 +20,7 @@ internal sealed partial class MainWindow
 
 internal sealed class ExportWindow : TaskWindow
 {
-    private sealed record SourceRow(string Label,ExportSource Source)
+    private sealed record SourceRow(string Label,ExportSource Source,double Seconds=0)
     {
         public override string ToString()=>Label;
     }
@@ -33,6 +33,7 @@ internal sealed class ExportWindow : TaskWindow
     private readonly Button file,disc;
     private readonly Func<string,bool> inUse;
     private bool probing,finished;
+    private CancellationTokenSource? catalog;
     private int revision;
     private string basename="Video";
     internal string? PhysicalRoot {get;private set;}
@@ -68,12 +69,6 @@ internal sealed class ExportWindow : TaskWindow
         };
         Shown+=async (_,_)=>{
             if(item==null)return;
-            if(item.Disc?.HasProtectionIndicators==true)
-            {
-                filename.Text=item.Name;
-                status.Text="This disc has copy protection markers. Select an unprotected source.";
-                return;
-            }
             await Pick(item.Path,item.Disc!=null,currentTitle,item.OpticalRoot);
         };
         Button Picker(string text,int x,int width)
@@ -102,6 +97,7 @@ internal sealed class ExportWindow : TaskWindow
     internal void DiscChanged()
     {
         revision++;
+        catalog?.Cancel();
         job?.Cancel();
         ClearSource();
         status.Text="The disc changed. Choose the new disc to continue.";
@@ -119,6 +115,7 @@ internal sealed class ExportWindow : TaskWindow
         status.ForeColor=Ui.Muted;
         status.Text="Checking the source…";
         probing=true;
+        using var scan=catalog=new CancellationTokenSource();
         Edit(false);
         try
         {
@@ -126,9 +123,9 @@ internal sealed class ExportWindow : TaskWindow
             if(knownDrive!=null || (root.Length==3 && new DriveInfo(root).DriveType==DriveType.CDRom))
             {
                 PhysicalRoot=root;
-                if(inUse(root))throw new IOException("This drive is playing. Stop playback with Ctrl+S, then select the disc here.");
+                if(inUse(root))throw new IOException("Close Export and press Ctrl+S to stop playback. Reopen Export and select the disc drive.");
             }
-            var result=await Task.Run(()=>Catalog(path,folder));
+            var result=await Task.Run(()=>Catalog(path,folder,scan.Token));
             if(IsDisposed || revision!=request)return;
             basename=result.Name;
             filename.Text=result.Name;
@@ -136,7 +133,7 @@ internal sealed class ExportWindow : TaskWindow
             titles.SelectedIndex=title>=0 && result.Rows[0].Source.DvdTitle!=null && title<result.Rows.Length ? title:0;
             formats.Items.Add(new Preset("MKV   ·   Original quality","Copy compatible video, audio and subtitle tracks without re-encoding. Requires FFmpeg and FFprobe.","original"));
             formats.Items.Add(new Preset("MP4   ·   H.264 and AAC","Convert to 8-bit H.264 and AAC for compatibility. Subtitles are omitted. Use MKV to preserve HDR video.","h264",ExportFormat.Mp4));
-            if(result.Rows[0].Source.BluRayPlaylist!=null)
+            if(result.Rows[0].Source.BluRayPlaylist!=null && !result.Marked)
             {
                 void Stereo(string label,string suffix,StereoLayout layout)=>formats.Items.Add(new Preset(label,
                     "Requires a 3D Blu-ray playlist with both MVC views and bdtools 0.22.0 for Windows x64. Saves a stereo MKV.",suffix,Layout:layout));
@@ -146,7 +143,9 @@ internal sealed class ExportWindow : TaskWindow
                 Stereo("3D MKV   ·   Half over / under (OU)","half-ou",StereoLayout.HalfOu);
             }
             formats.SelectedIndex=0;
-            status.Text="Choose a new file on this PC or a network share. Existing files are never replaced.";
+            status.Text=result.Marked
+                ? "Only export material you have permission to copy. Reading this disc depends on your drive and playback configuration."
+                : "Choose a new file on this PC or a network share. Existing files are never replaced.";
         }
         catch(Exception ex)
         {
@@ -154,22 +153,24 @@ internal sealed class ExportWindow : TaskWindow
         }
         finally
         {
+            catalog=null;
             probing=false;
             if(!IsDisposed)Edit(true);
         }
     }
 
-    private static (string Name,SourceRow[] Rows) Catalog(string path,bool folder)
+    private static (string Name,SourceRow[] Rows,bool Marked) Catalog(string path,bool folder,CancellationToken token)
     {
         if(!folder && Path.GetExtension(path).ToLowerInvariant() is not (".ifo" or ".bdmv" or ".bdm"))
         {
             var source=new ExportSource(path);
             MediaExport.ValidateSource(source);
-            return (Path.GetFileName(path),[new SourceRow("Entire file",source)]);
+            return (Path.GetFileName(path),[new SourceRow("Entire file",source)],false);
         }
         var media=Discs.Probe(path);
-        if(media.HasProtectionIndicators || media.Warning!=null)
-            throw new IOException("This disc has copy protection markers. Select an unprotected source.");
+        if(media.Warning!=null)throw new IOException(media.Warning);
+        if(media.HasProtectionIndicators && !MediaExport.CanReadMarkedDisc(media.IsPhysical,media.Kind==DiscKind.BluRay,false))
+            throw new IOException("Select the Blu-ray drive or choose an unprotected folder.");
         var rows=new List<SourceRow>();
         if(media.Kind==DiscKind.Dvd)
         {
@@ -185,10 +186,30 @@ internal sealed class ExportWindow : TaskWindow
             var list=Directory.EnumerateFiles(Path.Combine(media.Root,"BDMV","PLAYLIST"),"?????.mpls")
                 .Select(Path.GetFileNameWithoutExtension).Where(s=>s?.Length==5 && s.All(char.IsAsciiDigit)).Order().ToArray();
             foreach(var id in list)
-                rows.Add(new SourceRow($"Blu-ray playlist   ·   {id}.mpls",new ExportSource(media.Root,BluRayPlaylist:int.Parse(id!))));
+            {
+                token.ThrowIfCancellationRequested();
+                int playlist=int.Parse(id!,System.Globalization.CultureInfo.InvariantCulture);
+                var source=new ExportSource(media.Root,BluRayPlaylist:playlist);
+                if(rows.Count==0)MediaExport.ValidateSource(source);
+                try
+                {
+                    var timing=BluRayTiming.Read(media.Root,playlist);
+                    var duration=TimeSpan.FromSeconds(timing.Seconds);
+                    string chapters=timing.Chapters==1?"1 chapter":$"{timing.Chapters} chapters";
+                    rows.Add(new SourceRow($"Playlist {id}.mpls   ·   {(int)duration.TotalHours}:{duration:mm\\:ss}   ·   {chapters}",
+                        source,timing.Seconds));
+                }
+                catch(InvalidDataException)
+                {
+                    // A broken bonus playlist need not hide a playable feature.
+                    rows.Add(new SourceRow($"Playlist {id}.mpls   ·   Timing unavailable",source));
+                }
+            }
+            rows=rows.OrderByDescending(row=>row.Seconds).ToList();
         }
         if(rows.Count==0)throw new IOException("Select a complete DVD or Blu-ray folder with a playable title.");
-        return (media.Label,rows.ToArray());
+        bool marked=media.Kind==DiscKind.BluRay && MediaExport.ValidateSource(rows[0].Source);
+        return (media.Label,rows.ToArray(),marked);
     }
 
     private async Task Save()
@@ -208,7 +229,9 @@ internal sealed class ExportWindow : TaskWindow
         await Perform(async token=>{
             var report=new Progress<TimeSpan>(time=>{
                 if(job!=null && !token.IsCancellationRequested)
-                    status.Text=$"Exporting   ·   {time:hh\\:mm\\:ss} processed";
+                    status.Text=row.Seconds>0
+                        ? $"Exporting   ·   {time:hh\\:mm\\:ss} of {TimeSpan.FromSeconds(row.Seconds):hh\\:mm\\:ss}"
+                        : $"Exporting   ·   {time:hh\\:mm\\:ss} processed";
             });
             if(preset.Layout is {} stereo)await StereoExport.RunAsync(row.Source,output,stereo,report,token);
             else await MediaExport.RunAsync(row.Source,output,preset.Format,report,token);
@@ -221,9 +244,17 @@ internal sealed class ExportWindow : TaskWindow
         if(!finished && !IsDisposed){cancel.Text="Cancel";Edit(true);}
     }
 
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if(e.Cancel && job?.IsCancellationRequested==true && PhysicalRoot!=null)
+            status.Text="Canceling. Waiting for Windows to release the drive. A damaged disc can cause repeated read attempts.";
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         revision++;
+        catalog?.Cancel();
         base.OnFormClosed(e);
     }
 }

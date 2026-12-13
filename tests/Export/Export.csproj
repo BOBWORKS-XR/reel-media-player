@@ -8,7 +8,10 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../Reel/Export/BluRayTiming.cs" />
     <Compile Include="../../Reel/Export/MediaExport.cs" />
+    <Compile Include="../../Reel/Export/StereoExport.cs" />
+    <Compile Include="../../Reel/Optical/Discs.cs" />
     <Compile Include="../../Reel/Optical/DvdCopyright.cs" />
   </ItemGroup>
 </Project>
