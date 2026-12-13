@@ -42,6 +42,66 @@ internal sealed partial class MainWindow
 {
     private static void Record(string line)=>WindowTest.Record(line);
     [DllImport("user32.dll")]private static extern bool PrintWindow(nint hwnd,nint hdc,uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ListInfo
+    {
+        internal int Size;
+        internal Rectangle Item,Button;
+        internal int State;
+        internal nint Combo,Edit,List;
+    }
+    [DllImport("user32.dll")]private static extern bool GetComboBoxInfo(nint hwnd,ref ListInfo info);
+    [DllImport("user32.dll")]private static extern bool GetClientRect(nint hwnd,out Rectangle rect);
+    private async Task CheckExportColors(ComboBox box,string name)
+    {
+        static Bitmap Capture(nint handle)
+        {
+            if(!GetClientRect(handle,out var rect) || rect.Width<=0 || rect.Height<=0)throw new Exception("Missing list rectangle");
+            var image=new Bitmap(rect.Width,rect.Height);
+            using var g=Graphics.FromImage(image);
+            var dc=g.GetHdc();
+            try { if(!PrintWindow(handle,dc,3))throw new Exception("Export choices capture failed"); }
+            finally { g.ReleaseHdc(dc); }
+            return image;
+        }
+        bool IsUi(Color color)=>new[]{Ui.Hover,Ui.Edge,Ui.Bar}.Contains(color);
+        using var field=Capture(box.Handle);
+        field.Save(Path.Combine(WindowTest.Target,name+"-field.png"));
+        box.Focus();
+        box.DroppedDown=true;
+        try
+        {
+            await Until(()=>box.DroppedDown,name+" opened");
+            var info=new ListInfo{Size=Marshal.SizeOf<ListInfo>()};
+            if(!GetComboBoxInfo(box.Handle,ref info))throw new Exception("Missing export choices");
+            using var list=Capture(info.List);
+            list.Save(Path.Combine(WindowTest.Target,name+"-list.png"));
+            Check(IsUi(field.GetPixel(field.Width-box.U(50),field.Height/2)),name+" has a dark field");
+            Check(IsUi(field.GetPixel(field.Width-box.U(5),field.Height/2)) &&
+                field.GetPixel(0,0).ToArgb()!=Color.White.ToArgb(),name+" has a dark arrow area and frame");
+            Check(Enumerable.Range(0,box.Items.Count).All(i=>IsUi(list.GetPixel(list.Width-box.U(50),
+                i*box.ItemHeight+box.ItemHeight/2))),name+" has dark list rows");
+            for(int i=0;i<box.Items.Count;i++)
+            {
+                int lit=0;
+                for(int y=i*box.ItemHeight;y<(i+1)*box.ItemHeight;y++)
+                    for(int x=box.U(8);x<list.Width-box.U(20);x++)
+                        if(list.GetPixel(x,y).GetBrightness()>0.65f)lit++;
+                Check(lit>15,name+" shows text in row "+i);
+            }
+        }
+        finally {box.DroppedDown=false;}
+        if(box.Items.Count>1)
+        {
+            box.SelectedIndex=1;
+            box.Update();
+            using var changed=Capture(box.Handle);
+            changed.Save(Path.Combine(WindowTest.Target,name+"-selected.png"));
+            Check(box.SelectedItem?.ToString()?.Contains("MP4")==true &&
+                IsUi(changed.GetPixel(changed.Width-box.U(40),changed.Height/2)),name+" selection stays dark");
+            box.SelectedIndex=0;
+        }
+    }
     private void CaptureApp(string name)
     {
         using var bitmap=new Bitmap(Width,Height);
@@ -267,6 +327,8 @@ internal sealed partial class MainWindow
                 using var preview=new Bitmap(exportWindow.Width,exportWindow.Height);
                 exportWindow.DrawToBitmap(preview,new Rectangle(Point.Empty,exportWindow.Size));
                 preview.Save(Path.Combine(WindowTest.Target,"disc-export.png"));
+                foreach(var choice in choices)
+                    await CheckExportColors(choice,choice.Items.Count==6?"format":"title");
             }
             finally{exportWindow?.Close();}
             await Until(()=>exportWindow==null,"close disc export");

@@ -20,6 +20,57 @@ internal sealed partial class MainWindow
 
 internal sealed class ExportWindow : TaskWindow
 {
+    // Keep the native combo box for keyboard navigation and accessibility.
+    // OwnerDrawFixed supplies the rows, but Windows still paints a light
+    // border and arrow on the closed field. Draw its face on screen and in print.
+    private sealed class ExportChoice : ComboBox
+    {
+        internal ExportChoice()
+        {
+            SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            bool field=(e.State&DrawItemState.ComboBoxEdit)!=0;
+            bool selected=!field && (e.State&DrawItemState.Selected)!=0;
+            PaintRow(e.Graphics,e.Bounds,e.Index,field,selected);
+        }
+
+        private void PaintRow(Graphics g,Rectangle bounds,int index,bool field,bool selected)
+        {
+            using var background=new SolidBrush(selected?Ui.Edge:field?Ui.Hover:Ui.Bar);
+            g.FillRectangle(background,bounds);
+            if(selected)
+            {
+                using var accent=new SolidBrush(Ui.Accent);
+                g.FillRectangle(accent,bounds.Left,bounds.Top,this.U(3),bounds.Height);
+            }
+            if(index<0 || index>=Items.Count)return;
+            var text=Rectangle.Inflate(bounds,-this.U(11),0);
+            if(field)text.Width-=this.U(24);
+            TextRenderer.DrawText(g,GetItemText(Items[index]),Font,text,Enabled?Ui.Bright:Ui.Muted,
+                TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter|
+                TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g=e.Graphics;
+            PaintRow(g,ClientRectangle,SelectedIndex,true,false);
+            using var outline=new Pen(Focused?Ui.Accent:Ui.Edge);
+            g.DrawRectangle(outline,0,0,Width-1,Height-1);
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var arrow=new Pen(Enabled?Ui.Bright:Ui.Muted,this.U(1.5f));
+            int x=Width-this.U(17),y=Height/2,d=this.U(4);
+            g.DrawLines(arrow,new Point[]{new(x-d,y-d/2),new(x,y+d/2),new(x+d,y-d/2)});
+        }
+        protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
+        protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
+        protected override void OnSelectedIndexChanged(EventArgs e){base.OnSelectedIndexChanged(e);Invalidate();}
+        protected override void OnDropDownClosed(EventArgs e){base.OnDropDownClosed(e);Invalidate();}
+    }
+
     private sealed record SourceRow(string Label,ExportSource Source,double Seconds=0)
     {
         public override string ToString()=>Label;
@@ -81,8 +132,9 @@ internal sealed class ExportWindow : TaskWindow
         }
         ComboBox Choices(int y)
         {
-            var box=new ComboBox{Bounds=new Rectangle(28,y,484,30),Font=Ui.Font(11),DropDownStyle=ComboBoxStyle.DropDownList,
-                FlatStyle=FlatStyle.Flat,ForeColor=Ui.Bright,BackColor=Ui.Hover,MaxDropDownItems=12};
+            var box=new ExportChoice{Bounds=new Rectangle(28,y,484,30),Font=Ui.Font(11),DropDownStyle=ComboBoxStyle.DropDownList,
+                FlatStyle=FlatStyle.Flat,ForeColor=Ui.Bright,BackColor=Ui.Hover,MaxDropDownItems=12,
+                DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=25};
             Controls.Add(box);
             return box;
         }
