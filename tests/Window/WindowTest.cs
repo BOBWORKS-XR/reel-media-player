@@ -505,18 +505,23 @@ internal sealed partial class MainWindow
             // Drive letters below are only attached to in-memory items backed by the local fixture.
             var pending=new DiscStartup();
             pending.Probing(ProbeStep.Index);
-            var reader=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var localRoot=Path.GetPathRoot(FileAt("Sample.mp4"))!;
-            reads.Add(([localRoot],pending,reader.Task));
+            var finishRead=TrackRead([localRoot],pending);
             UpdateState();
             Check(home.Detail.Contains("Releasing") && !ReleaseOf(localRoot).IsCompleted && ReleaseOf(fake).IsCompleted,
                 "pending Windows read keeps only its own drive busy");
             LoadPaths([FileAt("Sample.mp4")]);
             Check(opening && home.Title.Contains("previous disc read"),"retry waits for the previous read");
             Key(Keys.Control|Keys.S);
-            reads.Clear();reader.SetResult();
+            finishRead();
             await Task.Yield();
             Check(!opening && !active && ReleaseOf(localRoot).IsCompleted,"cancelled retry stays cancelled after release");
+            var finishScan=BeginExportScan(fake);
+            Check(!ReleaseOf(fake).IsCompleted,"export catalog keeps drive busy independently of its dialog");
+            try {BeginExportScan(fake);throw new Exception("second scan accepted while drive busy");}
+            catch(IOException){Record("PASS second export scan waits for release");}
+            finishScan();
+            Check(ReleaseOf(fake).IsCompleted,"catalog completion allows playback");
             items.Add(new Item(FileAt("Sample.mp4"),"Simulated disc"){OpticalRoot=fake});
             StartItem(0);
             await Until(()=>VisibleVideo(),"swap baseline",20000);

@@ -30,11 +30,26 @@ internal sealed partial class MainWindow
 
     // Cancel stops using a result immediately, but it cannot interrupt a
     // synchronous Windows read. Keep that read visible to retries and export.
-    private readonly List<(string[] Roots, DiscStartup Attempt, Task Released)> reads=[];
+    private sealed record DiscRead(string[] Roots,DiscStartup? Attempt,Task Released)
+    {
+        internal bool IsBusy=>Attempt==null || Attempt.Started;
+    }
+    private readonly List<DiscRead> reads=[];
+    private Action TrackRead(string[] roots,DiscStartup? attempt=null)
+    {
+        var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read=new DiscRead(roots,attempt,finished.Task);
+        reads.Add(read);
+        return ()=>
+        {
+            reads.Remove(read);
+            finished.TrySetResult();
+        };
+    }
     private bool releasing;
     private Task ReleaseOf(string root) =>
-        reads.FirstOrDefault(r=>r.Attempt.Started &&
-            r.Roots.Contains(root,StringComparer.OrdinalIgnoreCase)).Released ?? player.DriveReleased(root);
+        reads.FirstOrDefault(r=>r.IsBusy &&
+            r.Roots.Contains(root,StringComparer.OrdinalIgnoreCase))?.Released ?? player.DriveReleased(root);
 
     private async void LoadPaths(string[] paths,string[]? drives=null)
     {
@@ -57,7 +72,7 @@ internal sealed partial class MainWindow
         items.Clear();index=-1;
         if(player.Snapshot().Status is not ("Stopped" or "Idle"))player.Stop();
         Task release=Task.WhenAll(pendingRoots.Select(ReleaseOf));
-        var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action? releaseRead=null;
         if(!release.IsCompleted)attempt.Probing(ProbeStep.Release);
         else if(drives!=null)attempt.Probing(ProbeStep.Drive);
         state=new();
@@ -68,7 +83,7 @@ internal sealed partial class MainWindow
         {
             await release.WaitAsync(token);
             token.ThrowIfCancellationRequested();
-            reads.Add((pendingRoots,attempt,finished.Task));
+            releaseRead=TrackRead(pendingRoots,attempt);
             List<Item> result=await Task.Run(()=>Sources.Resolve(paths,token,drives,attempt.Probing),token);
             if(token.IsCancellationRequested || closing)return;
             items.AddRange(result);
@@ -85,8 +100,7 @@ internal sealed partial class MainWindow
         }
         finally
         {
-            reads.RemoveAll(r=>r.Attempt==attempt);
-            finished.TrySetResult();
+            releaseRead?.Invoke();
             if(ReferenceEquals(probe,cts)){probe=null;pendingRoots=[];}
             cts.Dispose();
         }
@@ -205,7 +219,7 @@ internal sealed partial class MainWindow
         if(closing || player==null)return;
         if(!active && !opening)
         {
-            bool busy=player.ActiveDrive!=null || reads.Any(r=>r.Attempt.Started);
+            bool busy=player.ActiveDrive!=null || reads.Any(r=>r.IsBusy);
             if(busy || releasing)
             {
                 releasing=busy;

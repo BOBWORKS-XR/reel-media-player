@@ -6,12 +6,19 @@ namespace Reel;
 internal sealed partial class MainWindow
 {
     private ExportWindow? exportWindow;
+    private Action BeginExportScan(string root)
+    {
+        if(string.Equals(current?.OpticalRoot,root,StringComparison.OrdinalIgnoreCase) ||
+           pendingRoots.Contains(root,StringComparer.OrdinalIgnoreCase))
+            throw new IOException("Close Export and press Ctrl+S to stop playback before selecting this drive.");
+        if(!ReleaseOf(root).IsCompleted)
+            throw new IOException("Reel is still releasing this drive. Wait for the previous read to finish and try again.");
+        return TrackRead([root]);
+    }
     private void OpenExport()
     {
         if(exportWindow!=null || closing)return;
-        using var form=new ExportWindow(current,state.Title,root=>
-            string.Equals(current?.OpticalRoot,root,StringComparison.OrdinalIgnoreCase) ||
-            pendingRoots.Contains(root,StringComparer.OrdinalIgnoreCase) || !ReleaseOf(root).IsCompleted);
+        using var form=new ExportWindow(current,state.Title,BeginExportScan);
         exportWindow=form;
         try {form.ShowDialog(this);}
         finally {exportWindow=null;}
@@ -82,16 +89,16 @@ internal sealed class ExportWindow : TaskWindow
     private readonly ComboBox titles,formats;
     private readonly Label filename,description;
     private readonly Button file,disc;
-    private readonly Func<string,bool> inUse;
+    private readonly Func<string,Action> beginScan;
     private bool probing,finished;
     private CancellationTokenSource? catalog;
     private int revision;
     private string basename="Video";
     internal string? PhysicalRoot {get;private set;}
 
-    internal ExportWindow(Item? item,int currentTitle,Func<string,bool> driveInUse) : base("Export",447)
+    internal ExportWindow(Item? item,int currentTitle,Func<string,Action> beginDriveScan) : base("Export",447)
     {
-        inUse=driveInUse;
+        beginScan=beginDriveScan;
         Caption("Export",15,40,true).Width=205;
         file=Picker("Choose file",247,123);
         disc=Picker("Disc or folder",380,132);
@@ -168,6 +175,7 @@ internal sealed class ExportWindow : TaskWindow
         status.Text="Checking the source…";
         probing=true;
         using var scan=catalog=new CancellationTokenSource();
+        Action? releaseRead=null;
         Edit(false);
         try
         {
@@ -175,7 +183,7 @@ internal sealed class ExportWindow : TaskWindow
             if(knownDrive!=null || (root.Length==3 && new DriveInfo(root).DriveType==DriveType.CDRom))
             {
                 PhysicalRoot=root;
-                if(inUse(root))throw new IOException("Reel is still using this drive. Stop playback with Ctrl+S and wait for the drive to finish closing before retrying.");
+                releaseRead=beginScan(root);
             }
             var result=await Task.Run(()=>Catalog(path,folder,scan.Token));
             if(IsDisposed || revision!=request)return;
@@ -205,6 +213,9 @@ internal sealed class ExportWindow : TaskWindow
         }
         finally
         {
+            // Cancel closes the dialog immediately. The parent keeps the drive
+            // busy until the catalog worker returns from Windows.
+            releaseRead?.Invoke();
             catalog=null;
             probing=false;
             if(!IsDisposed)Edit(true);
