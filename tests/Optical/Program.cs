@@ -89,6 +89,26 @@ Reject<ProtectedDvdException>(() => Validate(2), "Unknown DVD protection type");
 Reject<ProtectedDvdException>(() => Validate(0, 0), "Empty descriptor header");
 Reject<ProtectedDvdException>(() => Validate(0, 6, 4), "Truncated descriptor");
 
+// Synthetic GET CONFIGURATION, request type ONE. Columns are data length,
+// reserved, profile, feature, flags, additional length and feature data.
+void CheckFeature(string hex, bool? expected, string name) =>
+    Expect(AacsFeature.Parse(Convert.FromHexString(hex.Replace(" ", ""))) == expected, name);
+CheckFeature("0000000C 0000 0040 010D 01 04 00000000", true, "Current AACS feature on BD-ROM");
+CheckFeature("0000000C 0000 0040 010D 00 04 00000000", false, "BD-ROM profile alone does not mean active AACS");
+CheckFeature("0000000C 0000 0041 010D 01 04 00000000", true, "Changing the profile leaves Current intact");
+CheckFeature("0000000C 0000 0040 010D 06 04 00000000", false, "Persistent and version bits do not set Current");
+CheckFeature("00000010 0000 0040 010D 05 08 0000000000000000", true, "Current AACS with extended descriptor");
+CheckFeature("", null, "Empty drive reply");
+CheckFeature("00000004 0000 0040", null, "No feature returned");
+CheckFeature("0000000C 0000 0040 010D 01", null, "Truncated feature header");
+CheckFeature("0000000C 0000 0040 010D 01 04 000000", null, "Truncated feature body");
+CheckFeature("0000000C 0000 0040 0D01 01 04 00000000", null, "Wrong feature byte order");
+CheckFeature("00000008 0000 0040 010D 01 04 00000000", null, "Declared length excludes the body");
+CheckFeature("00000010 0000 0040 010D 01 04 00000000", null, "Declared length exceeds the reply");
+CheckFeature("FFFFFFFF 0000 0040 010D 01 04 00000000", null, "Unsigned length cannot wrap");
+CheckFeature("0000000D 0000 0040 010D 01 05 0000000000", null, "Unaligned feature length");
+CheckFeature("0000000C 0000 0040 010D 01 08 00000000", null, "Additional length exceeds returned data");
+
 IntPtr message = Marshal.AllocHGlobal(20);
 try
 {

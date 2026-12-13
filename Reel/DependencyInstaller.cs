@@ -38,14 +38,25 @@ internal static class DependencyInstaller
 
     private static readonly string[] Required =
     [
-        "LibVLCSharp.dll", "libaacs.dll", "libgcrypt-20.dll", "libgpg-error-0.dll",
+        "LibVLCSharp.dll",
         Vlc+"libvlc.dll", Vlc+"libvlccore.dll", Vlc+"plugins/codec/libavcodec_plugin.dll",
         Vlc+"plugins/access/liblibbluray_plugin.dll", Vlc+"plugins/access/libdvdread_plugin.dll",
         Vlc+"plugins/demux/libts_plugin.dll", // Blu-ray chains the MPEG-TS demuxer after opening the title.
         Vlc+"plugins/demux/libmkv_plugin.dll", Vlc+"plugins/demux/libmp4_plugin.dll"
     ];
 
-    internal static bool Ready(string root) => Required.All(name => File.Exists(Path.Combine(root, name)));
+    private static readonly string[] StockOptical = ["libaacs.dll", "libgcrypt-20.dll", "libgpg-error-0.dll"];
+
+    internal static bool Ready(string root)
+    {
+        bool Present(string name) => File.Exists(Path.Combine(root, name));
+        if (!Required.All(Present)) return false;
+        if (StockOptical.All(Present)) return true;
+        // The installer must still validate its own staging directory independently.
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)).Equals(
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase) &&
+            Optical.Discs.HasPlaybackServer();
+    }
 
     internal static Task InstallAsync(string root, IProgress<string> progress, CancellationToken token) =>
         Task.Run(() => InstallCore(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), progress, token), token);

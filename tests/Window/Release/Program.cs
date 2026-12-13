@@ -128,8 +128,18 @@ internal static class Check
             Require(Path.GetFileName(exe)=="Reel.exe" && File.ReadAllText(Path.Combine(root,"Broken.mp4")).Trim()=="Reel test fixture: deliberately invalid data.","generated media only");
             bool setup=args.Length==4 && args[3]=="setup";
             string folder=Path.GetDirectoryName(exe)!;
-            if(setup)Require(!Directory.EnumerateFiles(folder,"*.dll").Any() && !Directory.Exists(Path.Combine(folder,"libvlc")),
-                "first launch starts without playback DLLs");
+            if(setup)
+            {
+                string reader=Path.Combine(folder,"Reel.TitleReader.dll");
+                string source=Path.Combine(folder,"Licenses","libbluray-1.5.0.tar.xz");
+                Require(!Directory.EnumerateFiles(folder,"*.dll").Any(f=>!f.Equals(reader,StringComparison.OrdinalIgnoreCase))
+                    && !Directory.Exists(Path.Combine(folder,"libvlc")),"first launch starts without downloaded playback packages");
+                static string Hash(string file) { using var stream=File.OpenRead(file);return Convert.ToHexString(SHA256.HashData(stream)); }
+                if(File.Exists(reader) || File.Exists(source))
+                    Require(Hash(reader)=="3EDA78AE7207E879FF6957B26514402DBE16445B9E09EAF3863570DA8A5D83ED" &&
+                        Hash(source)=="F676408E91A5D321ABF8B8D4DFDAE36205C297DAB5C54C3EC519639025F474A2",
+                        "verified title reader and matching source included together");
+            }
             var si=new Startup{size=Marshal.SizeOf<Startup>(),desktop=d.ToString()};
             var cmd=new StringBuilder($"\"{exe}\" \"{Path.Combine(root,"Chapters.mkv")}\"");
             if(!CreateProcess(exe,cmd,0,0,false,0x08000000,0,Path.GetDirectoryName(exe)!,ref si,out var pi))

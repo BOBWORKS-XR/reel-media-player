@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -38,6 +39,17 @@ public sealed class Player : IDisposable
     private LibVLC? _vlc;
     private MediaPlayer? _player;
     private Media? _media;
+    private DiscInput? _discInput;
+    // A direct disc seek reopens VLC on the same playlist. Keep only the
+    // user's explicit choices, even if another seek precedes track discovery.
+    private sealed class TitleChoices
+    {
+        public int? Audio, Subtitle;
+        public float? Rate;
+        public readonly List<string> External = [];
+        public bool RestoreAudio, RestoreSubtitle;
+    }
+    private TitleChoices? _titleChoices;
     private int _generation;
     private int _volume = 100;
     private bool _muted;
@@ -103,7 +115,8 @@ public sealed class Player : IDisposable
         }
     }
 
-    public void Open(string source, string[]? options = null, string? opticalRoot = null)
+    public void Open(string source, string[]? options = null, string? opticalRoot = null,
+        bool freshTitle = false, int startSeconds = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         string[] copy = options?.ToArray() ?? [];
@@ -111,7 +124,7 @@ public sealed class Player : IDisposable
         {
             if (opticalRoot != null)
                 _drive = new DriveUse(opticalRoot,new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
-            if (_generation == Volatile.Read(ref _requested)) Start(source, copy);
+            if (_generation == Volatile.Read(ref _requested)) Start(source, copy, freshTitle ? opticalRoot : null, startSeconds);
         });
     }
 
@@ -168,7 +181,8 @@ public sealed class Player : IDisposable
 
     public void Seek(long ms) => WithInput(p =>
     {
-        if (p.IsSeekable) p.Time = Math.Max(0, ms);
+        if (_discInput != null) MoveTitle(Math.Max(0, ms));
+        else if (p.IsSeekable) p.Time = Math.Max(0, ms);
     });
 
     public void SetVolume(int percent) => AudioSetting(() =>
@@ -199,34 +213,53 @@ public sealed class Player : IDisposable
     public void SelectAudio(int id) => WithInput(p =>
     {
         if (!p.SetAudioTrack(id)) Log($"Audio track {id} unavailable.");
+        else if (_titleChoices is {} choices)
+        {
+            choices.Audio = id;
+            choices.RestoreAudio = false;
+        }
     });
 
     public void SelectSubtitle(int id) => WithInput(p =>
     {
         if (!p.SetSpu(id)) Log($"Subtitle track {id} unavailable.");
+        else if (_titleChoices is {} choices)
+        {
+            choices.Subtitle = id;
+            choices.RestoreSubtitle = false;
+        }
     });
 
     public void SelectChapter(int id) => WithInput(p =>
     {
-        if (id >= 0 && id < p.ChapterCount) p.Chapter = id;
+        if (_discInput is {} input && id >= 0 && id < input.Chapters.Length) MoveTitle(input.Chapters[id].Offset);
+        else if (id >= 0 && id < p.ChapterCount) p.Chapter = id;
     });
 
     public void SelectTitle(int id) => WithInput(p =>
     {
-        if (id >= 0 && id < p.TitleCount) p.Title = id;
+        if (_discInput is {} input && id >= 0 && id < input.Titles.Length) MoveTitle(0,id);
+        else if (id >= 0 && id < p.TitleCount) p.Title = id;
     });
 
     public void SetRate(float rate) => WithInput(p =>
     {
-        if (float.IsFinite(rate) && rate > 0 && p.SetRate(rate) != 0)
-            Log("The current input rejected the playback speed.");
+        if (!float.IsFinite(rate) || rate <= 0) return;
+        if (p.SetRate(rate) != 0) Log("The current input rejected the playback speed.");
+        else if (_titleChoices is {} choices) choices.Rate = rate;
     });
 
     public void AddSubtitle(string path) => WithInput(p =>
     {
-        if (!File.Exists(path) ||
-            !p.AddSlave(MediaSlaveType.Subtitle, new Uri(Path.GetFullPath(path)).AbsoluteUri, true))
-            Log("Subtitle file could not be loaded.");
+        if (!File.Exists(path)) { Log("Subtitle file could not be loaded."); return; }
+        string uri = new Uri(Path.GetFullPath(path)).AbsoluteUri;
+        if (!p.AddSlave(MediaSlaveType.Subtitle, uri, true)) Log("Subtitle file could not be loaded.");
+        else if (_titleChoices is {} choices)
+        {
+            choices.External.Add(uri);
+            choices.Subtitle = null; // AddSlave selected the most recent external file.
+            choices.RestoreSubtitle = false;
+        }
     });
 
     private void Run()
@@ -310,7 +343,7 @@ public sealed class Player : IDisposable
         return vlc;
     }
 
-    private void Start(string source, string[] options)
+    private void Start(string source, string[] options, string? freshRoot, int startSeconds)
     {
         Publish(Blank("Opening"));
         int separator = source.IndexOf("://", StringComparison.Ordinal);
@@ -332,10 +365,73 @@ public sealed class Player : IDisposable
         if (_generation != Volatile.Read(ref _requested)) return;
         var signals = _signals = new Signals(_generation, _kind == "bluray");
         _pauseRequested = _pausePending = false;
+        if (freshRoot != null && signals.BluRay)
+        {
+            _titleChoices = new();
+            signals.UsesAacs = true;
+            var input = _discInput = new DiscInput(Log);
+            bool Cancelled() => _generation != Volatile.Read(ref _requested);
+            if (!input.Load(freshRoot, Cancelled))
+            {
+                if (!Cancelled()) Finish("Error",input.Error ?? "Reel could not start the Blu-ray title reader.");
+                return;
+            }
+            if (Cancelled()) return;
+            if (startSeconds > 0 && !input.PositionAt(startSeconds * 1000L))
+            {
+                Finish("Error","Reel could not start at that time in this title.");
+                return;
+            }
+            PlayTitle(input, signals);
+            return;
+        }
         _media = new Media(_vlc, separator < 0 ? Path.GetFullPath(source) : source,
             separator < 0 ? FromType.FromPath : FromType.FromLocation);
         foreach (var option in options) _media.AddOption(option);
-        _player = new MediaPlayer(_vlc);
+        PlayMedia(signals);
+    }
+
+    private void PlayTitle(DiscInput input, Signals signals)
+    {
+        Publish(Blank("Opening") with { UsesAacs=true, Title=input.Index, Titles=input.Titles,
+            Chapters=input.Chapters, Time=input.Offset, Length=input.Duration });
+        _media = new Media(_vlc!,input);
+        _media.AddOption(":demux=ts");
+        PlayMedia(signals);
+        if (_player is not {} p || _titleChoices is not {} choices ||
+            _generation != Volatile.Read(ref _requested)) return;
+        if (choices.Rate is float rate && p.SetRate(rate) != 0)
+            Log("The current input rejected the playback speed.");
+        for (int i = 0; i < choices.External.Count; i++)
+        {
+            bool select = choices.Subtitle == null && i == choices.External.Count - 1;
+            if (!p.AddSlave(MediaSlaveType.Subtitle, choices.External[i], select))
+                Log("Subtitle file could not be reloaded.");
+        }
+        choices.RestoreAudio = choices.Audio.HasValue;
+        choices.RestoreSubtitle = choices.Subtitle.HasValue;
+    }
+
+    private void MoveTitle(long ms, int? title = null)
+    {
+        var input = _discInput!;
+        bool paused = _pauseRequested;
+        ReleaseDecoder();
+        if (_generation != Volatile.Read(ref _requested)) return;
+        if (title.HasValue && title.Value != input.Index) _titleChoices = new();
+        if (!(title.HasValue ? input.Select(title.Value) : input.PositionAt(ms)))
+        {
+            Finish("Error","Reel could not seek to that position in the Blu-ray title.");
+            return;
+        }
+        _pauseRequested = _pausePending = paused;
+        var signals = _signals = new Signals(_generation,true) { UsesAacs=true };
+        PlayTitle(input, signals);
+    }
+
+    private void PlayMedia(Signals signals)
+    {
+        _player = new MediaPlayer(_vlc!);
         _player.Hwnd = _hwnd;
         _player.EnableKeyInput = false;
         _player.EnableMouseInput = false;
@@ -347,7 +443,7 @@ public sealed class Player : IDisposable
         _player.ESDeleted += (_, _) => Interlocked.Exchange(ref signals.Refresh, 1);
         if (_generation != Volatile.Read(ref _requested)) return;
         Log($"Open {_kind}.");
-        if (!_player.Play(_media)) Finish("Error", Failure(signals));
+        if (!_player.Play(_media!)) Finish("Error", Failure(signals));
     }
 
     private void NativeLog(object? sender, LogEventArgs e)
@@ -413,6 +509,7 @@ public sealed class Player : IDisposable
     {
         var p = _player!;
         var signals = _signals!;
+        if (_discInput?.Error is string failure) { Finish("Error",failure); return; }
         var state = p.State;
         var stats = _media!.Statistics;
         var next = _current with
@@ -453,7 +550,7 @@ public sealed class Player : IDisposable
         ApplyPause(p);
         if (state is VLCState.Playing or VLCState.Paused or VLCState.Buffering)
         {
-            int title = p.Title;
+            int title = _discInput?.Index ?? p.Title;
 #if REEL_QA
             uint w=0,h=0;
             if(p.VoutCount>0 && p.Size(0, ref w, ref h) && w>0 && (pictureWidth!=w || pictureHeight!=h)){
@@ -481,10 +578,21 @@ public sealed class Player : IDisposable
                     AudioTracks = Choices(p.AudioTrackDescription, "Audio"),
                     SubtitleTracks = Choices(p.SpuDescription, "Subtitle")
                 };
+                // Track selection is asynchronous. Wait for the matching native
+                // ID (including Off, -1) rather than picking a track by order.
+                if (_titleChoices is {} choices)
+                {
+                    if (choices.RestoreAudio && choices.Audio is int audio &&
+                        next.AudioTracks.Any(t => t.Id == audio))
+                        choices.RestoreAudio = !p.SetAudioTrack(audio);
+                    if (choices.RestoreSubtitle && choices.Subtitle is int subtitle &&
+                        next.SubtitleTracks.Any(t => t.Id == subtitle))
+                        choices.RestoreSubtitle = !p.SetSpu(subtitle);
+                }
             }
-            if (refresh || p.TitleCount > next.Titles.Count)
+            if (_discInput == null && (refresh || p.TitleCount > next.Titles.Count))
                 next = next with { Titles = p.TitleCount > 0 ? TitleReader.Read(p) : [] };
-            if (refresh || p.ChapterCount > next.Chapters.Count)
+            if (_discInput == null && (refresh || p.ChapterCount > next.Chapters.Count))
             {
                 next = next with
                 {
@@ -495,6 +603,13 @@ public sealed class Player : IDisposable
             }
             if (refresh) Log($"Tracks: audio {next.AudioTracks.Count(x => x.Id >= 0)}, " +
                 $"subtitles {next.SubtitleTracks.Count(x => x.Id >= 0)}, titles {next.Titles.Count}, chapters {next.Chapters.Count}.");
+        }
+        if (_discInput is {} input)
+        {
+            long at = input.Offset + Math.Max(0, p.Time);
+            next = next with { Time=at, Length=input.Duration, Seekable=input.Duration>0,
+                Titles=input.Titles, Title=input.Index, Chapters=input.Chapters,
+                Chapter=Array.FindLastIndex(input.Chapters, c=>c.Offset<=at) };
         }
         if (next.Status != _current.Status) Log($"{next.Status} at {next.Time} ms.");
         if (next.Decoder != _current.Decoder && next.Decoder != null) Log(next.Decoder);
@@ -533,6 +648,18 @@ public sealed class Player : IDisposable
 
     private void Release()
     {
+        _titleChoices = null;
+        try { ReleaseDecoder(); }
+        finally
+        {
+            try { _discInput?.Dispose(); }
+            finally { _discInput=null; Interlocked.Exchange(ref _drive,null)?.Done.TrySetResult(); }
+        }
+    }
+
+    private void ReleaseDecoder()
+    {
+        _discInput?.Interrupt();
         var p = _player;
         var m = _media;
         _signals = null;
@@ -545,8 +672,7 @@ public sealed class Player : IDisposable
             try { p?.Dispose(); }
             finally
             {
-                try { m?.Dispose(); }
-                finally { Interlocked.Exchange(ref _drive,null)?.Done.TrySetResult(); }
+                m?.Dispose();
             }
         }
         if (p != null)

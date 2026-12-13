@@ -13,7 +13,7 @@ internal static class WindowTest
     private static readonly Stopwatch Watch=Stopwatch.StartNew();
     internal static void Record(string message)
     {
-        lock(Watch)File.AppendAllText(Path.Combine(Target,"window.log"),$"{Watch.Elapsed.TotalSeconds,7:0.000}  {message}\r\n");
+        lock(Watch)File.AppendAllText(Path.Combine(Target,"window.log"),$"{Watch.Elapsed.TotalSeconds,7:0.000}  {message}\n");
     }
     [STAThread]private static int Main(string[] args)
     {
@@ -195,6 +195,33 @@ internal sealed partial class MainWindow
             Player.BluRayDiagnostic("This disc seems to be encrypted")?.Contains("encrypted")==true &&
             Player.BluRayDiagnostic("AACS MMC failed")?.Contains("communication")==true,
             "AACS detection alone is not an error");
+
+        var advisory=new DiscStartup();
+        var noTitle=new DiscStartup();
+        noTitle.Open(source with {DriveAacsCurrent=false,PlaybackServer=true,FreshTitle=true});
+        var noTitleResult=noTitle.Check(25000,false,true,new PlaybackState{Status="Opening",UsesAacs=true});
+        Check(noTitleResult.stage.Contains("MakeMKV") && noTitleResult.failure?.Contains("did not return")==true,
+            "server timeout before title discovery does not claim the title opened");
+        advisory.Open(source with {DriveAacsCurrent=false});
+        Check(advisory.Check(0,false,true,playerState).failure==null &&
+            advisory.HasOutput(playerState with {DisplayedPictures=1}),
+            "an inactive drive feature cannot reject a playable title");
+        Check(advisory.Check(8000,false,true,playerState).failure?.Contains("inactive")==true &&
+            advisory.Check(8000,false,true,playerState with {StartupHint="Specific error"}).failure=="Specific error",
+            "only a stalled AACS title reports the advisory when no better error exists");
+        Check(Reel.StartPosition.TryParse(["--start-at=00:12:34","film.mkv"],out var targets,out int seconds,out _)
+            && seconds==754 && targets.SequenceEqual(["film.mkv"]),"explicit single-input start time");
+        Check(!Reel.StartPosition.TryParse(["--start-at=04:60:00","film.mkv"],out _,out _,out _) &&
+            !Reel.StartPosition.TryParse(["--start-at=00:12:34","a","b"],out _,out _,out _),"reject invalid times and playlist-wide resume");
+        Check(Reel.StartPosition.TryParse(["--volume=50","--start-at=00:12:54","film.mkv"],out targets,out seconds,out var gain)
+            && seconds==774 && gain==50 && targets.SequenceEqual(["film.mkv"]),"explicit player volume alongside start time");
+        Check(!Reel.StartPosition.TryParse(["--volume=101"],out _,out _,out _) &&
+            !Reel.StartPosition.TryParse(["--volume=50","--volume=25"],out _,out _,out _),"reject invalid or duplicate volume");
+        bool called=false;
+        foreach(var skip in new[]{source,source with {IsPhysical=false,HasProtectionIndicators=true},
+            source with {Kind=DiscKind.Dvd,HasProtectionIndicators=true}})
+            TitleAccess.Check(skip,_=>called=true,CancellationToken.None);
+        Check(!called,"skip drive feature checks on folders, DVDs and unmarked discs");
 
         startup=probe;opening=true;
         UpdateState();
@@ -540,6 +567,37 @@ internal sealed partial class MainWindow
             // Use only the generated local control in the fixture tree.
             string source=Path.GetFullPath(FileAt("UHD-BD"));
             if(new DriveInfo(source).DriveType!=DriveType.Fixed)throw new IOException("Local synthetic fixtures only.");
+            if(File.Exists(Path.Combine(AppContext.BaseDirectory,"Reel.TitleReader.dll")))
+            {
+                await Task.Run(()=>
+                {
+                    using var input=new DiscInput(Record);
+                    Check(input.Load(source,()=>false),"verified native reader opens generated UHD title");
+                    Check(input.Duration==192000 && input.Chapters.Length==4,"native UHD title timing");
+                    Check(DiscIo.Install(source)==null,"busy reader prevents conflicting file callbacks");
+                    Check(input.PositionAt(48000) && Math.Abs(input.Offset-48000)<1000,"native UHD time seek");
+                    Check(input.CanSeek && input.Open(out _),"direct stream supports paced, pausable input");
+                    nint block=Marshal.AllocHGlobal(6144);
+                    try
+                    {
+                        Check(input.Read(block,6144)==6144 && DiscIo.Reads>0 && DiscIo.Failures==0,
+                            "unbuffered title playback reads one complete unit");
+                        byte[] reference=new byte[6144],sample=new byte[768];
+                        Marshal.Copy(block,reference,0,reference.Length);
+                        foreach(int at in new[]{0,3037,1,3072,0})
+                        {
+                            Check(input.Seek((ulong)at) && input.Read(block,768)==768,"relative byte seek after native time seek");
+                            Marshal.Copy(block,sample,0,sample.Length);
+                            Check(reference.AsSpan(at,sample.Length).SequenceEqual(sample),"relative seek returns the exact requested bytes");
+                        }
+                        Check(!input.Seek(ulong.MaxValue),"out of range byte seek rejected");
+                        input.Interrupt();
+                        Check(input.Read(block,6144)==0,"stop interrupts title input");
+                    }
+                    finally {Marshal.FreeHGlobal(block);}
+                });
+                Check(DiscIo.Closed==DiscIo.Opened && DiscIo.Closed>0,"all direct title handles closed");
+            }
             string testDir=Path.Combine(WindowTest.Target,"UHD control");
             string marker=Directory.CreateDirectory(Path.Combine(testDir,"AACS")).FullName;
             foreach(string path in Directory.EnumerateFiles(Path.Combine(source,"BDMV"),"*",SearchOption.AllDirectories))

@@ -2,7 +2,7 @@
 
 Reel plays local video, music, DVDs and compatible Blu-ray titles in a native Windows desktop app. Drag in an MKV, open a disc or queue a folder. The picture stays clear of ads and pop-ups, even on pause.
 
-**[Download Reel 1.3.1 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.1/Reel-1.3.1-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.1) · [Build from source](#build-from-source)
+**[Download Reel 1.3.2 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.2/Reel-1.3.2-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.2) · [Build from source](#build-from-source)
 
 [![Reel fullscreen playing a sunset animation with the compact timeline, chapter controls and subtitles at the bottom](docs/assets/reel-fullscreen.png)](https://bobworks-xr.github.io/reel-media-player/)
 
@@ -29,6 +29,12 @@ You can play local media offline after setup. Keep the Reel folder together when
 ### When a disc takes a long time to start
 
 Reel starts the playback engine in the background. The first launch on a writable local drive can take longer while Reel indexes the plugins. Open Disc shows the step in progress and the elapsed time. Press **Ctrl+S** to cancel. If you see **Releasing the drive**, Windows or the playback library is still finishing a read. Reel waits before trying that drive again.
+
+The Windows ZIP includes a Blu-ray title reader. On supported physical discs, it reads fresh data from the drive and keeps a single playback session open when you skip or seek. This lets VLC match the movie's timing and pause the source. It can help when playback starts but the picture breaks into blocks. If the reader cannot load, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+
+The standard player does not require MakeMKV. A separate playback integration supports a verified, app-local MakeMKV 2.1.0 x64 runtime with a valid evaluation or license. Installing MakeMKV elsewhere does not activate that integration. Reel does not install or activate it, and export uses the standard libraries.
+
+To start a file or disc at a specific time, pass one input to Reel. For example, `.\Reel.exe --start-at=00:12:34 --volume=50 film.mkv` starts a video at 12 minutes and 34 seconds with Reel at 50% volume. Disc playback starts at the nearest available seek point. Both options apply only to this launch and leave Windows volume unchanged.
 
 The initial disc check has a 15-second limit. If a Blu-ray title opens without producing any playable tracks, Reel reports the problem after eight seconds. Other disc startup attempts have an overall 25-second limit, excluding pauses. These limits apply to the on-screen response. The drive can take longer to release. Reading the chapter list alone does not establish that the player can decode the movie.
 
@@ -79,7 +85,14 @@ Set-Location reel-media-player
 ./dist/Reel/Reel.exe
 ```
 
-`./Package.ps1` creates a portable first-run ZIP and a SHA-256 checksum under `dist`. The package contains Reel, the self-contained .NET runtime and license notices. Its first-run setup obtains playback dependencies separately. The [installer source](Reel/DependencyInstaller.cs) lists exact URLs, byte lengths and hashes.
+The basic build above uses VLC's built-in Blu-ray support. To include the additional title reader shipped in the Windows release, use the commands below. You also need Python 3.12 or newer and Visual Studio 18 with MSVC 14.51.36231 x64 and the C++ CMake tools. The [build script](tools/Build-TitleReader.ps1) downloads and verifies VideoLAN libbluray 1.5.0 and Meson. It checks the resulting DLL against the release hash.
+
+```powershell
+./Build.ps1 -WithTitleReader -Destination ./dist/Reader
+./Package.ps1 -Published ./dist/Reader -RequireTitleReader
+```
+
+The release ZIP and SHA-256 checksum go in `dist`. The ZIP includes Reel, the self-contained .NET runtime, the verified reader DLL with its matching source archive and license notices. Running `./Package.ps1` on a basic build creates a separate ZIP marked `basic`. Both packages obtain the other playback libraries on first use. The [installer source](Reel/DependencyInstaller.cs) lists exact URLs, byte lengths and hashes.
 
 ## Test and contribute
 

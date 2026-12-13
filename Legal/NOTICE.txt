@@ -34,6 +34,13 @@ as libaacs.dll. All library content remains unchanged. To test compatible
 modified libraries update the hashes in the supplied source and rebuild.
 Reel permits modification and reverse engineering for debugging changes.
 
+The Windows release and local builds made with -WithTitleReader include
+Reel.TitleReader.dll.
+This is the unmodified VideoLAN libbluray 1.5.0 library with its bundled
+libudfread, built by tools/Build-TitleReader.ps1. See LGPL-2.1.txt and
+the accompanying source archive libbluray-1.5.0.tar.xz.
+https://download.videolan.org/pub/videolan/libbluray/1.5.0/
+
 FFmpeg, FFprobe and bdtools are optional external command-line programs.
 They are acquired separately and are not included in the release.
 No movie data, disc credentials or commercial playback licenses are provided.

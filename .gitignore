@@ -33,3 +33,4 @@
 *.pem
 .env
 .env.*
+appdata.tar

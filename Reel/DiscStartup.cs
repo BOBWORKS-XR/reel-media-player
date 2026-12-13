@@ -16,6 +16,7 @@ internal sealed class DiscStartup
     private long pausedMs;
     private bool engineSeen,tracksSeen,decoded,read;
     private DiscKind kind;
+    private bool driveInactive,server;
 
     internal long Elapsed=>clock.ElapsedMilliseconds;
     internal bool Started=>step!=null;
@@ -34,6 +35,7 @@ internal sealed class DiscStartup
             ProbeStep.Volume=>"Reading the disc label",
             ProbeStep.Index=>"Reading the disc index",
             ProbeStep.Reader=>"Checking Blu-ray playback support",
+            ProbeStep.DriveFeatures=>"Checking drive features",
             ProbeStep.Dvd=>"Checking DVD titles",
             _=>"Reading the CD track list"
         };
@@ -45,8 +47,13 @@ internal sealed class DiscStartup
     internal void Open(DiscSource source)
     {
         kind=source.Kind;
+        server=source.PlaybackServer;
+        if(server)Mark("MakeMKV playback server");
+        if(source.FreshTitle)Mark("Direct Blu-ray reader");
+        driveInactive=source.DriveAacsCurrent==false;
+        if(source.DriveAacsCurrent is bool current)Mark($"Drive AACS active={current}");
         Mark($"Opening {kind}, physical={source.IsPhysical}, protection markers={source.HasProtectionIndicators}");
-        step="Reading titles";
+        step=server?"Opening Blu-ray with MakeMKV":"Reading titles";
     }
 
     internal bool HasOutput(PlaybackState s) =>
@@ -77,7 +84,7 @@ internal sealed class DiscStartup
         if(!decoded && s.DecodedVideo>1){decoded=true;Mark("Video decoded");}
         string current=!engineReady?"Starting the playback engine":
             decoded?"Waiting for the first picture":tracksSeen?"Decoding the first frame":
-            titleAt.HasValue?"Waiting for audio and video":kind==DiscKind.AudioCd?"Opening the audio track":"Reading titles";
+            titleAt.HasValue?"Waiting for audio and video":kind==DiscKind.AudioCd?"Opening the audio track":step??"Reading titles";
         if(s.Status=="Paused")return ("Paused",null);
         bool noStream=kind==DiscKind.BluRay && titleAt.HasValue && ms-titleAt.Value>=StreamLimitMs &&
             !tracksSeen && !decoded && s.DecodedAudio<=1;
@@ -87,9 +94,11 @@ internal sealed class DiscStartup
             _ when !engineReady=>"The playback engine didn't finish starting. Check that the complete Reel folder is installed.",
             _ when decoded=>"Reel decoded video but couldn't display the first picture. Check the graphics driver and display connection.",
             _ when tracksSeen=>"Reel found media tracks but the decoder didn't start playback. Check the selected title and codec support.",
+            _ when !titleAt.HasValue && server=>"MakeMKV did not return a Blu-ray title in time. Check its evaluation or license and whether the drive is busy.",
+            _ when !titleAt.HasValue=>"Reel couldn't open a title in time. The drive may still be reading the disc or another player may be using it.",
+            _ when s.UsesAacs && driveInactive=>"Reel opened the title but received no playable stream. Windows reports that AACS is inactive on this drive.",
             _ when s.UsesAacs=>"Reel found an AACS-protected Blu-ray. No playable audio or video arrived. The drive or reader may be unable to unlock this title.",
-            _ when titleAt.HasValue=>"Reel opened the title but received no playable audio or video. Check the selected title and playback support.",
-            _=>"Reel couldn't open a title in time. The drive may still be reading the disc or another player may be using it."
+            _=>"Reel opened the title but received no playable audio or video. Check the selected title and playback support."
         });
         return (current,message);
     }

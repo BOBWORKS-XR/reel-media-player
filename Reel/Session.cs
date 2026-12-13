@@ -51,7 +51,7 @@ internal sealed partial class MainWindow
         reads.FirstOrDefault(r=>r.IsBusy &&
             r.Roots.Contains(root,StringComparer.OrdinalIgnoreCase))?.Released ?? player.DriveReleased(root);
 
-    private async void LoadPaths(string[] paths,string[]? drives=null)
+    private async void LoadPaths(string[] paths,string[]? drives=null,int startSeconds=0)
     {
         if(closing || paths.Length==0)return;
         var subtitles=paths.Where(Sources.Subtitle).ToArray();
@@ -86,9 +86,12 @@ internal sealed partial class MainWindow
             releaseRead=TrackRead(pendingRoots,attempt);
             List<Item> result=await Task.Run(()=>Sources.Resolve(paths,token,drives,attempt.Probing),token);
             if(token.IsCancellationRequested || closing)return;
+            if(startSeconds>0 && (paths.Length!=1 || result.Count!=1 || result[0].Disc?.Kind==DiscKind.AudioCd ||
+                (result[0].Disc==null && !string.Equals(result[0].Path,Path.GetFullPath(paths[0]),StringComparison.OrdinalIgnoreCase))))
+                throw new InvalidDataException(Reel.StartPosition.Usage);
             items.AddRange(result);
             opening=false;pendingRoots=[];
-            StartItem(0,attempt);
+            StartItem(0,attempt,startSeconds);
             foreach(string path in subtitles)player.AddSubtitle(path);
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { }
@@ -112,7 +115,7 @@ internal sealed partial class MainWindow
         if(startup is {Started:true} attempt)log(attempt.Finish(result,state,saveTiming));
         startup=null;
     }
-    private void StartItem(int i,DiscStartup? attempt=null)
+    private void StartItem(int i,DiscStartup? attempt=null,int startSeconds=0)
     {
         if(i<0||i>=items.Count||closing)return;
         if(startup!=attempt)EndStartup("Replaced");
@@ -125,9 +128,12 @@ internal sealed partial class MainWindow
         {
             startup=attempt??new DiscStartup();
             startup.Open(discSource);
-            player.Open(discSource.Mrl,discSource.Options,current.OpticalRoot);
         }
-        else {startup=null;player.Open(current.Path,opticalRoot:current.OpticalRoot);}
+        else startup=null;
+        // Keep the offset local to this open. Queue replay uses the original options.
+        string[] options=current.Disc?.Options??[];
+        if(startSeconds>0)options=[..options,FormattableString.Invariant($":start-time={startSeconds}")];
+        player.Open(current.Disc?.Mrl??current.Path,options,current.OpticalRoot,current.Disc?.FreshTitle==true,startSeconds);
         UpdateState();
     }
     private void Fail(string message)

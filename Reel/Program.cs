@@ -19,8 +19,7 @@ internal static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static void OpenPlayer(string[] args)
     {
-        var paths=args.Select(p=>Path.IsPathFullyQualified(p)?p:Path.GetFullPath(p)).ToArray();
-        using var form=new MainWindow(paths);
+        using var form=new MainWindow(args);
         Application.Run(form);
     }
 }

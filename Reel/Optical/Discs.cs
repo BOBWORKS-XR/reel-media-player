@@ -9,13 +9,16 @@ using System.Text;
 namespace Reel.Optical;
 
 public enum DiscKind { Dvd, BluRay, AudioCd, Unknown }
-public enum ProbeStep { Drive, Volume, Index, Reader, Dvd, Cd, Release }
+public enum ProbeStep { Drive, Volume, Index, Reader, Dvd, Cd, Release, DriveFeatures }
 
 public sealed record DiscSource(string Root, DiscKind Kind, string Label, string Mrl,
     string[] Options, bool IsPhysical, string? Warning)
 {
     // A directory name alone cannot establish encryption.
     public bool HasProtectionIndicators { get; init; }
+    internal bool? DriveAacsCurrent { get; init; }
+    internal bool FreshTitle { get; init; }
+    internal bool PlaybackServer { get; init; }
     public int AudioTrackCount { get; init; }
 
     public DiscSource ForAudioTrack(int number)
@@ -123,7 +126,7 @@ public static class Discs
             step?.Invoke(ProbeStep.Reader);
             // Always address the complete title structure. Never retry individual streams.
             bool marked = ProtectionIndicator(root) != null;
-            if (marked && ExternalProviderPresent())
+            if (marked && ExternalProviderPresent() && !HasPlaybackServer())
                 return new DiscSource(root, DiscKind.BluRay, label, "", [], physical,
                     "Reel detected a conflicting or changed Blu-ray component. Use the complete Reel folder.")
                     { HasProtectionIndicators = true };
@@ -155,12 +158,59 @@ public static class Discs
     internal static bool TrustedOpticalRuntime() =>
         File.Exists(Path.Combine(AppContext.BaseDirectory, "libaacs.dll")) && !ExternalProviderPresent();
 
+    // Optional local MakeMKV 2.1.0 x64 playback installation. Reel neither
+    // installs nor activates this runtime. Export still requires the stock DLLs.
+    private static readonly (string Name, string Sha256)[] PlaybackFiles =
+    [
+        // libbluray 1.5 indexes MakeMKV as provider 2 and retries index 3
+        // after failure. Use the single libmmbd name to prevent recursion.
+        ("libmmbd.dll", "F64860CDA1B11187D1A340BEC5188B39D1A10BD1618EC299AF5C3BD5AF99217E"),
+        ("makemkvcon64.exe", "7EBAD9E48EE42F173917A63F5B93B1BE42CC3CCE9D21ED1B83DE0674ACF6D4C1"),
+        ("appdata.tar", "534A704FDCA9945181967FDA34796DACC5A615CA40CECDCD67761E83262A9F07"),
+        ("libdriveio64.dll", "3CAD18058E769FDB8EC73851C7BF3EEE36D2ECE54E443399BBF77599B1C50FDD"),
+        ("libffm64.dll", "DACE1D600EF5A33896BBE3085177802851696BD6979D51A780BF26F80CB640AF"),
+        ("libmakemkv64.dll", "7D72CCD21C4C568FC868A8AE536EC73D1E82C53EA05C1D8981EB3C310577E5EC"),
+        ("libmcurl64.dll", "DAE6FC24C430F2E9A631DBA61960EDB6549A18E3F0F41CA07D39A80D5F610CEC"),
+        ("libmqt64.dll", "0B27761019BB4D961C2FAA9C05D5FE808569E81A6EC79CB25C3C1B8281CACA97"),
+        ("mmccextr64.exe", "6B956D56E3BA764F3EBD27B959BB92ED1E6142708B669E58EBD282DC71B238BC"),
+        ("mmgplsrv64.exe", "2D2A1CDDF73E41BE023F879DD98DD058F92FF0A276C6EB1A8D9983B75FC58603"),
+        ("makemkv.exe", "9D3FE4466730EF1D7CAE5DAB29E81EE994AF53F1D3EF67E0E48DC0792C0DC62A")
+    ];
+
+    internal static bool HasPlaybackServer()
+    {
+        string root = AppContext.BaseDirectory;
+        if (!File.Exists(Path.Combine(root, "libmmbd.dll")) || ProviderOverride() ||
+            ProviderPresent("libaacs.dll") || ProviderPresent("libbdplus.dll") || ProviderPresent("libmmbd64.dll"))
+            return false;
+        try
+        {
+            if (File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint)) return false;
+            foreach (var (name, sha) in PlaybackFiles)
+            {
+                if (File.Exists(Path.Combine(Environment.SystemDirectory, name)) ||
+                    File.GetAttributes(Path.Combine(root, name)).HasFlag(FileAttributes.ReparsePoint) ||
+                    !TrustedModule(name, sha)) return false;
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    private static bool ProviderPresent(string name) =>
+        GetModuleHandleW(name) != 0 || File.Exists(Path.Combine(AppContext.BaseDirectory, name)) ||
+        File.Exists(Path.Combine(Environment.SystemDirectory, name));
+
+    private static bool ProviderOverride() =>
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LIBAACS_PATH")) ||
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("LIBBDPLUS_PATH")) ||
+        !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VLC_PLUGIN_PATH"));
+
     // libbluray 1.4.1 disc/{aacs,bdplus}.c and file/dl_win32.c. Check the
     // normal x64 override and DLL search locations before opening marked media.
     private static bool ExternalProviderPresent()
     {
-        foreach (string key in new[] { "LIBAACS_PATH", "LIBBDPLUS_PATH", "VLC_PLUGIN_PATH" })
-            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key))) return true;
+        if (ProviderOverride()) return true;
         // The local provider is the original x64 MSYS2 package. libbluray
         // loads it on demand. No application code reads the user profile.
         if (File.Exists(Path.Combine(Environment.SystemDirectory,"libaacs.dll"))) return true;
@@ -172,16 +222,13 @@ public static class Discs
                 return true;
         }
         else if (GetModuleHandleW("libaacs.dll") != 0) return true;
-        foreach (string name in new[] { "libbdplus.dll", "libmmbd.dll", "libmmbd64.dll" })
-            if (GetModuleHandleW(name) != 0 || File.Exists(Path.Combine(AppContext.BaseDirectory, name)) ||
-                File.Exists(Path.Combine(Environment.SystemDirectory, name))) return true;
-        return false;
+        return ProviderPresent("libbdplus.dll") || ProviderPresent("libmmbd.dll") || ProviderPresent("libmmbd64.dll");
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern nint GetModuleHandleW(string name);
 
-    private static bool TrustedModule(string name,string sha)
+    internal static bool TrustedModule(string name,string sha)
     {
         string path=Path.Combine(AppContext.BaseDirectory,name);
         if (!File.Exists(path)) return false;

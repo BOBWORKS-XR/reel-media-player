@@ -40,13 +40,13 @@ internal static class Sources
                 string rest=path[drive.Length..];
                 if(rest=="" || rest.Split('\\')[0].ToUpperInvariant() is "BDMV" or "VIDEO_TS" || Ext(path).Equals("cda",StringComparison.OrdinalIgnoreCase))
                 {
-                    AddDisc(items,drive,Report);
+                    AddDisc(items,drive,Report,cancel);
                     continue;
                 }
             }
             if(Directory.Exists(path))
             {
-                if(Discs.LooksLikeDiscFolder(path)){AddDisc(items,path,Report);continue;}
+                if(Discs.LooksLikeDiscFolder(path)){AddDisc(items,path,Report,cancel);continue;}
                 var folderItems=new List<Item>();
                 foreach(string file in Directory.EnumerateFiles(path))
                 {
@@ -58,7 +58,7 @@ internal static class Sources
                 items.AddRange(folderItems);
             }
             else if(Path.GetFileName(path).ToUpperInvariant() is "VIDEO_TS.IFO" or "INDEX.BDMV" or "INDEX.BDM" or "MOVIEOBJECT.BDMV")
-                AddDisc(items,path,Report);
+                AddDisc(items,path,Report,cancel);
             else if(File.Exists(path))items.Add(new Item(path,Path.GetFileName(path)){OpticalRoot=drive});
             else throw new FileNotFoundException("The selected file or folder is missing or inaccessible.");
         }
@@ -66,11 +66,12 @@ internal static class Sources
         return items;
     }
 
-    private static void AddDisc(List<Item> items,string path,Action<ProbeStep> step)
+    private static void AddDisc(List<Item> items,string path,Action<ProbeStep> step,CancellationToken cancel)
     {
         DiscSource disc=Discs.Probe(path,step);
         if(string.IsNullOrEmpty(disc.Mrl))
             throw new InvalidDataException($"{disc.Label}  ·  "+(disc.Warning??"This disc requires a licensed player."));
+        disc=TitleAccess.Check(disc,step,cancel);
         string? drive=disc.IsPhysical ? disc.Root:null;
         if(disc.Kind==DiscKind.AudioCd)
         {

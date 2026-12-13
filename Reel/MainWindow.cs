@@ -126,7 +126,16 @@ internal sealed partial class MainWindow : Form
         player.Prepare();
         timer.Start();
         UpdateState();
-        if(initial.Length>0)LoadPaths(initial);
+        if(initial.Length==0)return;
+        if(!Reel.StartPosition.TryParse(initial,out var inputs,out int startSeconds,out var initialVolume))
+        {
+            Fail(Reel.StartPosition.Usage);
+            return;
+        }
+        if(initialVolume is int level)Volume(level);
+        if(inputs.Length==0)return;
+        var paths=inputs.Select(p=>Path.IsPathFullyQualified(p)?p:Path.GetFullPath(p)).ToArray();
+        LoadPaths(paths,startSeconds:startSeconds);
     }
 
     protected override void OnResize(EventArgs e)
