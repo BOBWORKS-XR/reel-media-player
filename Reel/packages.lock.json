@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0-windows7.0": {
+      "LibVLCSharp": {
+        "type": "Direct",
+        "requested": "[3.10.2, 3.10.2]",
+        "resolved": "3.10.2",
+        "contentHash": "WNLHBIK5QcOH0kNGBGupKC9Ds3hksPthHyp6ueE8zG5Hy/6EBwAU0BbMqukBCdLatCOY+V9DYHDwSVSXSmPGSA=="
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[10.0.16, )",
+        "resolved": "10.0.16",
+        "contentHash": "Q9Ipt6b/cL2Kf6bxu432xjUUccvzBcsUq/4Ki8a+ZcDvs2Vz4U4jmVzt/iOKfFooEXmiLS4NQPgp/GmOny8y/Q=="
+      },
+      "VideoLAN.LibVLC.Windows.GPL": {
+        "type": "Direct",
+        "requested": "[3.0.24, 3.0.24]",
+        "resolved": "3.0.24",
+        "contentHash": "g+2pHzgvrwkkC4hGL+2m2OTPnp7aYPJkXwuTI/NjoHpymtv+RSu/2eMrqSlpkZJWTD2EMzSoTtSz+yDIQFDeTg=="
+      }
+    },
+    "net10.0-windows7.0/win-x64": {}
+  }
+}

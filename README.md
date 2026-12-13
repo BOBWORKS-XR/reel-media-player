@@ -1,0 +1,88 @@
+# Reel · Open-source media player for Windows
+
+Reel plays local video, music, DVDs and compatible Blu-ray titles in a native Windows desktop app. Drag in an MKV, open a disc or queue a folder. The picture stays clear of ads and pop-ups, even on pause.
+
+**[Download Reel 1.2.0 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.2.0/Reel-1.2.0-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.2.0) · [Build from source](#build-from-source)
+
+[![Reel fullscreen playing a sunset animation with the compact timeline, chapter controls and subtitles at the bottom](docs/assets/reel-fullscreen.png)](https://bobworks-xr.github.io/reel-media-player/)
+
+## Get started
+
+1. On a recent x64 version of Windows, extract the **whole ZIP** to a writable folder and run **Reel.exe**. This community build is unsigned.
+2. On first launch, select **Download and open**. Reel fetches about 199 MB of playback libraries from NuGet and MSYS2. It verifies the downloads against pinned SHA-256 digests and extracts them next to the app. Allow 500 MB free during setup. Windows' system `tar.exe` must support Zstandard.
+3. Press **Ctrl+O** to pick files or **Ctrl+D** for an optical drive. **Ctrl+Shift+O** opens a media folder, a DVD's `VIDEO_TS` folder or a Blu-ray's `BDMV` folder.
+
+You can play local media offline after setup. Keep the Reel folder together when moving it. No registration, subscription or separate VLC installation is needed.
+
+## Playback
+
+| Source | What you can do |
+| --- | --- |
+| Video | Play MKV, MP4, MOV, WebM, AVI and MPEG-TS, including 4K HEVC Main 10, H.264, VP9 and AV1. Reel requests hardware decoding when available. |
+| Music | Play FLAC, WAV, MP3, AAC, ALAC, Vorbis and Opus. Drop a folder to queue its media files in natural filename order. |
+| DVD and Blu-ray | Play compatible titles directly from a drive or complete disc folder. Choose titles, chapters, audio tracks and subtitles. Stop before changing discs. |
+| Subtitles | Select embedded captions or drop an external subtitle file onto a video. |
+| Fullscreen | Press **F**. Hover at the bottom center to show controls. Move away to hide them. **Esc** restores the window. |
+
+**Disc compatibility.** Reel plays titles directly and skips interactive disc menus. Physical DVDs reporting CSS or unreadable protection metadata are declined. Protected Blu-ray and 4K UHD playback depends on the disc, drive and playback environment. Reel includes no commercial decryption license, keys or movie content. A working title on one PC doesn't establish compatibility on another. HDR passthrough and Dolby Vision have not been verified.
+
+## Export
+
+Choose **Media → Export** or press **Ctrl+E**. Select a local file or a complete unprotected DVD or Blu-ray folder. If a physical drive is in use, press **Ctrl+S** first, then select the drive in **Disc or folder**. Pick a DVD title or Blu-ray playlist, select the output format and save to a new filename on your PC or a network share. Existing files are preserved.
+
+| Output | How it works | Optional tools |
+| --- | --- | --- |
+| **MKV** | Remux compatible tracks without re-encoding. This keeps the original compressed video, including HEVC. Chapters depend on what the input reader exposes. | FFmpeg and FFprobe |
+| **MP4** | Encode the first video track as 8-bit H.264 and audio as AAC. Subtitles are omitted. Use MKV for original HDR video. | FFmpeg and FFprobe |
+| **3D MKV** | Decode both MVC views from a 3D Blu-ray playlist. Choose full or half side-by-side (SBS), or full or half over-under (OU, also called top-and-bottom). | bdtools 0.22.0 |
+
+**Tools for export**
+
+- For MKV and MP4, get a [Windows FFmpeg build](https://ffmpeg.org/download.html#build-windows) with FFprobe, libx264 and AAC. DVD and Blu-ray inputs need the [dvdvideo demuxer](https://ffmpeg.org/ffmpeg-formats.html#dvdvideo) and [Blu-ray protocol](https://ffmpeg.org/ffmpeg-protocols.html#bluray) respectively. Put `ffmpeg.exe` and `ffprobe.exe` together beside Reel.exe or in one directory on PATH.
+- For 3D, download **bdtools_0.22.0_windows_amd64.zip** from [bdtools v0.22.0](https://github.com/brunoga/bdtools/releases/tag/v0.22.0) and extract `bdtools.exe` next to Reel.exe. Reel checks the executable digest and requires a real MVC dependent view. A 2D playlist won't produce a 3D file.
+- Export is for unprotected media you have permission to copy. No export utilities are included in the playback download. Physical 3D media, full-length stereo conversion and network-share writes remain unverified. See [export tests](tests/Export/README.md) and [3D verification](tests/Stereo/README.md).
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+O / Ctrl+Shift+O / Ctrl+D | Open files / folder / disc |
+| Ctrl+E / Ctrl+L | Export / queue |
+| Space / Ctrl+S | Play or pause / stop and release |
+| ← / → | Back or forward 30 seconds |
+| Shift+← / Shift+→ | Back or forward 5 seconds |
+| P / N / C | Previous chapter / next chapter / titles and chapters |
+| A / V / Ctrl+T | Cycle audio / cycle subtitles / add subtitle |
+| ↑ / ↓ / M | Volume up / down / mute Reel |
+| F / F11 / Alt+Enter / Esc | Toggle fullscreen / Esc exits |
+| F1 | Show keyboard shortcuts |
+
+## Build from source
+
+Use Windows x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), PowerShell 7 and a `tar.exe` with Zstandard support. The build downloads pinned playback packages and generates a local LibVLC plugin cache. Use an empty output directory.
+
+```powershell
+git clone https://github.com/BOBWORKS-XR/reel-media-player.git
+Set-Location reel-media-player
+./Build.ps1
+./dist/Reel/Reel.exe
+```
+
+`./Package.ps1` creates a portable first-run ZIP and a SHA-256 checksum under `dist`. The package contains Reel, the self-contained .NET runtime and license notices. Its first-run setup obtains playback dependencies separately. The [installer source](Reel/DependencyInstaller.cs) lists exact URLs, byte lengths and hashes.
+
+## Test and contribute
+
+Run `dotnet run --project tests/Optical -c Release` for drive notification and metadata tests using temporary structures. For playback, generate [original test media](tests/Fixtures/README.md), follow the [engine checks](tests/Engine/README.md) and run the [window tests](tests/Window/Run.ps1) after building.
+
+```powershell
+./tests/Window/Run.ps1 -Scratch ./fixture-run -Player ./dist/Reel/Reel.exe
+dotnet run --project tests/Export -c Release -- (Resolve-Path ./fixture-run/media).Path
+```
+
+The window runner uses a private, non-input Windows desktop. It checks generated clips, pause and resume, seeking, track switching, fullscreen, export choices and file release. No physical disc is required.
+
+[Report a problem](https://github.com/BOBWORKS-XR/reel-media-player/issues/new) with your Windows version, Reel version, input format, exact steps and expected result. Please keep private paths, movie files, keys and personal logs out of public issues.
+
+## License
+
+Reel is free software under [GNU GPL v3.0 or later](LICENSE). Built with C#, Windows Forms, [LibVLCSharp](https://code.videolan.org/videolan/LibVLCSharp) and [LibVLC](https://www.videolan.org/vlc/libvlc.html). See [third-party notices](Legal/NOTICE.txt).

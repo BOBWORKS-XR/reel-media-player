@@ -1,0 +1,28 @@
+libaacs 0.12.0 source header notices
+See the accompanying sources for complete individual file terms.
+
+Copyright (C) 1984, 1989-1990, 2000-2015, 2018-2021 Free Software Foundation, Inc.
+Copyright (C) 2007 Free Software Foundation, Inc.
+Copyright (C) 2009-2010  Obliter0n
+Copyright (C) 2009-2010  gates
+Copyright (C) 2009-2010  hpi1
+Copyright (C) 2009-2013  npzacs
+Copyright (C) 2009-2013  npzacz
+Copyright (C) 2010       npzacs
+Copyright (C) 2010  gates
+Copyright (C) 2010-2013  npzacs
+Copyright (C) 2010-2015  npzacs
+Copyright (C) 2010-2016  npzacs
+Copyright (C) 2010-2022  VideoLAN
+Copyright (C) 2010-2022  npzacs
+Copyright (C) 2011  VideoLAN
+Copyright (C) 2011 libaacs
+Copyright (C) 2011-2013  VideoLAN
+Copyright (C) 2012   Konstantin Pavlov
+Copyright (C) 2013       VideoLAN
+Copyright (C) 2013  Petri Hintukainen <phintuka@users.sourceforge.net>
+Copyright (C) 2013  VideoLAN
+Copyright (C) 2014  VideoLAN
+Copyright (C) 2015  npzacs
+Copyright (C) 2016  npzacs
+Copyright (C) 2020  VideoLAN

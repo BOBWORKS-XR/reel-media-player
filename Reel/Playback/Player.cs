@@ -1,0 +1,449 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using LibVLCSharp.Shared;
+using LibVLCSharp.Shared.Structures;
+
+namespace Reel.Playback;
+
+/// <summary>
+/// Single-owner LibVLC host. Commands and polling run on a worker because libvlc 3
+/// joins its input threads synchronously on stop. Native callbacks only set flags.
+/// The UI must keep its video HWND alive until CloseAsync completes.
+/// </summary>
+public sealed class Player : IDisposable
+{
+    private readonly IntPtr _hwnd;
+    private readonly Action<string> _log;
+    private readonly BlockingCollection<Action> _queue = new();
+    private readonly object _gate = new();
+    private readonly Task _worker;
+    private int _requested;
+    private volatile PlaybackState _snapshot = new();
+
+    // Worker-owned fields.
+    private LibVLC? _vlc;
+    private MediaPlayer? _player;
+    private Media? _media;
+    private int _generation;
+    private int _volume = 100;
+    private bool _muted;
+    private bool _pauseRequested, _pausePending;
+    private string _kind = "file";
+    private PlaybackState _current = new();
+#if REEL_QA
+    private uint pictureWidth, pictureHeight;
+#endif
+
+    // A fresh object per input keeps old callbacks away from the next title.
+    private sealed class Signals
+    {
+        public volatile bool Failed;
+        public volatile string? Decoder;
+        public volatile string? Hint;
+        public int Refresh = 1;
+    }
+
+    private volatile Signals? _signals;
+
+    public Player(IntPtr hwnd, Action<string> log)
+    {
+        if (hwnd == IntPtr.Zero) throw new ArgumentException("A video window handle is required.", nameof(hwnd));
+        _hwnd = hwnd;
+        _log = log ?? throw new ArgumentNullException(nameof(log));
+        _worker = Task.Factory.StartNew(Run, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    public PlaybackState Snapshot() => _snapshot;
+
+    public void Open(string source, string[]? options = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(source);
+        string[] copy = options?.ToArray() ?? [];
+        Replace("Opening", () => Start(source, copy));
+    }
+
+    public void Stop() => Replace(null, () => Publish(Blank("Stopped")));
+
+    private void Replace(string? pending, Action start)
+    {
+        lock (_gate)
+        {
+            if (_queue.IsAddingCompleted) return;
+            int request = ++_requested;
+            if (pending != null)
+                _snapshot = new() { Status = pending, Volume = _snapshot.Volume, Muted = _snapshot.Muted };
+            _queue.Add(() =>
+            {
+                if (request != Volatile.Read(ref _requested)) return;
+                _generation = request;
+                Release();
+                if (request == Volatile.Read(ref _requested)) start();
+            });
+        }
+    }
+
+    private void WithInput(Action<MediaPlayer> command)
+    {
+        lock (_gate)
+        {
+            if (_queue.IsAddingCompleted) return;
+            int request = _requested;
+            _queue.Add(() =>
+            {
+                if (request == Volatile.Read(ref _requested) && _player is { } player)
+                    command(player);
+            });
+        }
+    }
+
+    public void TogglePause() => WithInput(p =>
+    {
+        // Native Pause() toggles from asynchronous state. Keep the requested
+        // value so that two fast presses also produce two transitions.
+        _pauseRequested = !_pauseRequested;
+        _pausePending = true;
+        ApplyPause(p);
+    });
+
+    private void ApplyPause(MediaPlayer p)
+    {
+        // libvlc 3 stops the input if told to pause a non-pausable stream.
+        if (!_pausePending || !p.CanPause) return;
+        p.SetPause(_pauseRequested);
+        _pausePending = false;
+    }
+
+    public void Seek(long ms) => WithInput(p =>
+    {
+        if (p.IsSeekable) p.Time = Math.Max(0, ms);
+    });
+
+    public void SetVolume(int percent) => AudioSetting(() =>
+    {
+        _volume = Math.Clamp(percent, 0, 100);
+        if (_player != null) _player.Volume = _volume;
+    });
+
+    public void SetMute(bool muted) => AudioSetting(() =>
+    {
+        _muted = muted;
+        if (_player != null) _player.Mute = muted;
+    });
+
+    private void AudioSetting(Action change)
+    {
+        lock (_gate)
+        {
+            if (_queue.IsAddingCompleted) return;
+            _queue.Add(() =>
+            {
+                change();
+                Publish(_current with { Volume = _volume, Muted = _muted });
+            });
+        }
+    }
+
+    public void SelectAudio(int id) => WithInput(p =>
+    {
+        if (!p.SetAudioTrack(id)) Log($"Audio track {id} unavailable.");
+    });
+
+    public void SelectSubtitle(int id) => WithInput(p =>
+    {
+        if (!p.SetSpu(id)) Log($"Subtitle track {id} unavailable.");
+    });
+
+    public void SelectChapter(int id) => WithInput(p =>
+    {
+        if (id >= 0 && id < p.ChapterCount) p.Chapter = id;
+    });
+
+    public void SelectTitle(int id) => WithInput(p =>
+    {
+        if (id >= 0 && id < p.TitleCount) p.Title = id;
+    });
+
+    public void SetRate(float rate) => WithInput(p =>
+    {
+        if (float.IsFinite(rate) && rate > 0 && p.SetRate(rate) != 0)
+            Log("The current input rejected the playback speed.");
+    });
+
+    public void AddSubtitle(string path) => WithInput(p =>
+    {
+        if (!File.Exists(path) ||
+            !p.AddSlave(MediaSlaveType.Subtitle, new Uri(Path.GetFullPath(path)).AbsoluteUri, true))
+            Log("Subtitle file could not be loaded.");
+    });
+
+    private void Run()
+    {
+        try
+        {
+            while (!_queue.IsCompleted)
+            {
+                try
+                {
+                    if (_queue.TryTake(out var command, _player == null ? Timeout.Infinite : 100))
+                        command();
+                    if (_player != null && _queue.Count == 0 &&
+                        _generation == Volatile.Read(ref _requested))
+                        Poll();
+                }
+                catch (Exception ex)
+                {
+                    Log($"Playback exception: {ex.GetType().Name} in {ex.TargetSite?.Name}.");
+                    Finish("Error", _vlc == null ?
+                        "Reel could not start LibVLC. Keep the libvlc folder beside Reel.exe." :
+                        "Playback failed. Check that the source is readable and try opening it again.");
+                }
+            }
+        }
+        finally
+        {
+            Release();
+            if (_vlc != null)
+            {
+                _vlc.Log -= NativeLog;
+                _vlc.Dispose();
+                _vlc = null;
+            }
+            Log("Playback engine closed.");
+        }
+    }
+
+    private LibVLC Initialize()
+    {
+        string directory = Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64");
+        Core.Initialize(directory);
+        // DirectSound uses the stream's own sound buffer for gain and mute.
+        // In particular, do not move a Windows device or session volume slider.
+        var vlc = new LibVLC("--ignore-config", "--no-video-title-show", "--no-osd",
+            "--no-interact", "--no-metadata-network-access", "--no-auto-preparse",
+            "--stats", "--aout=directsound", "--no-volume-save");
+        vlc.Log += NativeLog;
+        Log($"LibVLC {vlc.Version}, x64, hardware decoding requested.");
+        return vlc;
+    }
+
+    private void Start(string source, string[] options)
+    {
+        Publish(Blank("Opening"));
+        int separator = source.IndexOf("://", StringComparison.Ordinal);
+        _kind = separator < 0 ? "file" : source[..separator].ToLowerInvariant();
+        if (separator >= 0 && _kind is not ("dvd" or "dvdnav" or "dvdsimple" or "bluray" or "cdda"))
+        {
+            Finish("Error", "Open a local media file, an optical disc or a disc folder.");
+            return;
+        }
+        if (separator < 0 && !File.Exists(source))
+        {
+            Finish("Error", "The file is missing or inaccessible. Check the drive and file location.");
+            return;
+        }
+
+        _vlc ??= Initialize();
+        // Native plugin discovery on a cold machine can outlast the user's
+        // initial Open command. Do not start a superseded file or touch a disc.
+        if (_generation != Volatile.Read(ref _requested)) return;
+        var signals = _signals = new Signals();
+        _pauseRequested = _pausePending = false;
+        _media = new Media(_vlc, separator < 0 ? Path.GetFullPath(source) : source,
+            separator < 0 ? FromType.FromPath : FromType.FromLocation);
+        foreach (var option in options) _media.AddOption(option);
+        _player = new MediaPlayer(_vlc);
+        _player.Hwnd = _hwnd;
+        _player.EnableKeyInput = false;
+        _player.EnableMouseInput = false;
+        _player.EnableHardwareDecoding = true;
+        _player.Volume = _volume;
+        _player.Mute = _muted;
+        _player.EncounteredError += (_, _) => signals.Failed = true;
+        _player.ESAdded += (_, _) => Interlocked.Exchange(ref signals.Refresh, 1);
+        _player.ESDeleted += (_, _) => Interlocked.Exchange(ref signals.Refresh, 1);
+        if (_generation != Volatile.Read(ref _requested)) return;
+        Log($"Open {_kind}.");
+        if (!_player.Play(_media)) Finish("Error", Failure(signals));
+    }
+
+    private void NativeLog(object? sender, LogEventArgs e)
+    {
+        var signals = _signals;
+        if (signals == null) return;
+        // Never forward unfiltered native logs, which can include paths, file
+        // metadata or URLs. Avoid calling the logger or LibVLC on this thread.
+        string text = e.Message;
+        if (e.Module == "avcodec" && text.Contains("for hardware decoding", StringComparison.OrdinalIgnoreCase))
+            signals.Decoder = text;
+        else if (e.Level == LogLevel.Error)
+        {
+            if (text.Contains("needs a library for AACS decoding", StringComparison.OrdinalIgnoreCase))
+                signals.Hint = "Reel couldn't load its Blu-ray library. Keep the complete application folder together.";
+            else if (text.Contains("Blu-ray Disc is corrupted",StringComparison.OrdinalIgnoreCase))
+                signals.Hint = "Reel couldn't read this Blu-ray. Check the disc or folder, then try Open Disc again.";
+            else if (text.Contains("AACS", StringComparison.OrdinalIgnoreCase) ||
+                     text.Contains("BD+", StringComparison.OrdinalIgnoreCase))
+                signals.Hint ??= "Reel couldn't open this protected title with the playback configuration on this PC.";
+            else if (text.Contains("access denied", StringComparison.OrdinalIgnoreCase))
+                signals.Hint ??= "Access denied. Check the file permissions and whether another player is using the drive.";
+            else if (text.Contains("no suitable decoder", StringComparison.OrdinalIgnoreCase))
+                signals.Hint ??= "No decoder is available for this media format.";
+        }
+    }
+
+    private string Failure(Signals signals) => signals.Hint ?? _kind switch
+    {
+        "bluray" => "Cannot read this Blu-ray. Check the disc and drive.",
+        "dvd" or "dvdnav" or "dvdsimple" => "Cannot read this DVD. Check the disc and drive. Reel does not include licensed CSS playback.",
+        "cdda" => "Cannot read the audio CD. Check the track and drive.",
+        _ => "No playable video or audio found. The file may be damaged, protected or unsupported."
+    };
+
+    private void Poll()
+    {
+        var p = _player!;
+        var signals = _signals!;
+        var state = p.State;
+        var stats = _media!.Statistics;
+        var next = _current with
+        {
+            Status = state == VLCState.NothingSpecial ? "Opening" : state.ToString(),
+            DecodedAudio = Math.Max(stats.DecodedAudio, _current.DecodedAudio),
+            DecodedVideo = Math.Max(stats.DecodedVideo, _current.DecodedVideo),
+            DisplayedPictures = Math.Max(stats.DisplayedPictures, _current.DisplayedPictures),
+            Decoder = signals.Decoder
+        };
+        if (signals.Failed || state is VLCState.Error or VLCState.Ended or VLCState.Stopped)
+        {
+            _current = next;
+            if (signals.Failed || state == VLCState.Error ||
+                (next.DecodedAudio == 0 && next.DecodedVideo == 0 && next.DisplayedPictures == 0))
+                Finish("Error", Failure(signals));
+            else
+                Finish(next.Status);
+            return;
+        }
+
+        ApplyPause(p);
+        if (state is VLCState.Playing or VLCState.Paused or VLCState.Buffering)
+        {
+            int title = p.Title;
+#if REEL_QA
+            uint w=0,h=0;
+            if(p.VoutCount>0 && p.Size(0, ref w, ref h) && w>0 && (pictureWidth!=w || pictureHeight!=h)){
+                pictureWidth=w;pictureHeight=h;Log($"Video dimensions {w}x{h}.");
+            }
+#endif
+            next = next with
+            {
+                Time = Math.Max(0, p.Time),
+                Length = Math.Max(0, p.Length),
+                Pausable = p.CanPause,
+                Seekable = p.IsSeekable,
+                Audio = p.AudioTrack,
+                Subtitle = p.Spu,
+                Title = title,
+                Chapter = p.Chapter,
+                Rate = p.Rate,
+                HasVideo = p.VoutCount > 0 || p.VideoTrack >= 0
+            };
+            bool refresh = Interlocked.Exchange(ref signals.Refresh, 0) != 0 || title != _current.Title;
+            if (refresh || p.AudioTrackCount > next.AudioTracks.Count || p.SpuCount > next.SubtitleTracks.Count)
+            {
+                next = next with
+                {
+                    AudioTracks = Choices(p.AudioTrackDescription, "Audio"),
+                    SubtitleTracks = Choices(p.SpuDescription, "Subtitle")
+                };
+            }
+            if (refresh || p.TitleCount > next.Titles.Count)
+                next = next with { Titles = p.TitleCount > 0 ? TitleReader.Read(p) : [] };
+            if (refresh || p.ChapterCount > next.Chapters.Count)
+            {
+                next = next with
+                {
+                    Chapters = p.ChapterCount <= 0 ? [] : p.FullChapterDescriptions(-1).Select((chapter, i) =>
+                        new Choice(i, string.IsNullOrWhiteSpace(chapter.Name) ? $"Chapter {i + 1}" : chapter.Name.Trim(),
+                            chapter.Duration, Offset: chapter.TimeOffset)).ToArray()
+                };
+            }
+            if (refresh) Log($"Tracks: audio {next.AudioTracks.Count(x => x.Id >= 0)}, " +
+                $"subtitles {next.SubtitleTracks.Count(x => x.Id >= 0)}, titles {next.Titles.Count}, chapters {next.Chapters.Count}.");
+        }
+        if (next.Status != _current.Status) Log($"{next.Status} at {next.Time} ms.");
+        if (next.Decoder != _current.Decoder && next.Decoder != null) Log(next.Decoder);
+        Publish(next);
+    }
+
+    private static Choice[] Choices(TrackDescription[] tracks, string type) =>
+        tracks.Select((track, i) => new Choice(track.Id, track.Id == -1 ? "Off" :
+            string.IsNullOrWhiteSpace(track.Name) ? $"{type} {i + 1}" : track.Name)).ToArray();
+
+    private PlaybackState Blank(string status) => new() { Status = status, Muted = _muted, Volume = _volume };
+
+    private void Publish(PlaybackState state)
+    {
+        _current = state;
+        lock (_gate)
+        {
+            if (_generation == _requested) _snapshot = state;
+        }
+    }
+
+    private void Finish(string status, string? error = null)
+    {
+        Release();
+        Log(error ?? status);
+        Publish(_current with
+        {
+            Status = status, Error = error, Seekable = false, Pausable = false, HasVideo = false,
+            Time = status == "Ended" && _current.Length > 0 ? _current.Length : _current.Time
+        });
+    }
+
+    private void Release()
+    {
+        var p = _player;
+        var m = _media;
+        _signals = null;
+        _player = null;
+        _media = null;
+        var watch = Stopwatch.StartNew();
+        try { p?.Stop(); }
+        finally
+        {
+            try { p?.Dispose(); }
+            finally { m?.Dispose(); }
+        }
+        if (p != null)
+            Log($"Released {_kind} in {watch.ElapsedMilliseconds} ms. Decoded {_current.DecodedVideo} video, " +
+                $"{_current.DecodedAudio} audio, displayed {_current.DisplayedPictures} pictures.");
+    }
+
+    private void Log(string message)
+    {
+        try { _log(message); }
+        catch (Exception) { /* A disconnected diagnostic sink must not stop playback. */ }
+    }
+
+    public Task CloseAsync()
+    {
+        lock (_gate)
+        {
+            if (!_queue.IsAddingCompleted)
+            {
+                ++_requested;
+                _queue.CompleteAdding();
+            }
+        }
+        return _worker;
+    }
+
+    public void Dispose() => CloseAsync().GetAwaiter().GetResult();
+}

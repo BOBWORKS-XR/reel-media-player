@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <VlcWindowsX64Enabled>true</VlcWindowsX64Enabled>
+    <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
+    <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <Version>1.2.0</Version>
+    <Authors>BOBWORKS-XR and Reel contributors</Authors>
+    <RepositoryUrl>https://github.com/BOBWORKS-XR/reel-media-player</RepositoryUrl>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    <PathMap>$(MSBuildProjectDirectory)=/_/Reel</PathMap>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <Product>Reel</Product>
+    <Description>Reel desktop media player</Description>
+    <ApplicationIcon>Art\Reel.ico</ApplicationIcon>
+    <DebugType>embedded</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="LibVLCSharp" Version="[3.10.2]" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows.GPL" Version="[3.0.24]" />
+    <EmbeddedResource Include="Art\Dusk.jpg" />
+    <Content Include="..\Runtime\*.dll" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="..\Legal\*" Link="Licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="KeepPlayerLibrariesSeparate" BeforeTargets="_ComputeFilesToBundle">
+    <ItemGroup>
+      <ResolvedFileToPublish Update="@(ResolvedFileToPublish)"
+          Condition="'%(Filename)%(Extension)'=='LibVLCSharp.dll' Or $([System.String]::Copy('%(RelativePath)').StartsWith('libvlc\')) Or $([System.String]::Copy('%(RelativePath)').StartsWith('Licenses\'))">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <PropertyGroup Condition="'$(ReelQA)'=='true'">
+    <StartupObject>Reel.WindowTest</StartupObject>
+    <DefineConstants>$(DefineConstants);REEL_QA</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ReelQA)'=='true'">
+    <Compile Include="..\tests\Window\WindowTest.cs" />
+  </ItemGroup>
+</Project>

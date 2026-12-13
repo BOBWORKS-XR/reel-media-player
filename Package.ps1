@@ -1,0 +1,72 @@
+[CmdletBinding()]
+param(
+    [string]$Published = (Join-Path $PSScriptRoot 'dist\Reel'),
+    [string]$Destination = (Join-Path $PSScriptRoot 'dist\Reel-1.2.0-win-x64.zip')
+)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$exe = Get-Item -LiteralPath (Join-Path $Published 'Reel.exe')
+if ($exe.PSIsContainer) { throw 'Expected a published Reel.exe file.' }
+$notices = @(Get-ChildItem -LiteralPath (Join-Path $Published 'Licenses') -File -Force |
+    Where-Object Extension -eq '.txt' | Sort-Object Name)
+if (!$notices.Count) { throw 'No license notices found in the published player.' }
+
+$Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+$folder = [IO.Path]::GetDirectoryName($Destination)
+$sums = Join-Path $folder 'SHA256SUMS.txt'
+if ([IO.Path]::GetExtension($Destination) -ne '.zip') { throw 'Choose a .zip destination.' }
+foreach ($path in @($Destination, $sums)) {
+    if (Test-Path -LiteralPath $path) { throw "File already exists. Choose a fresh destination folder. $path" }
+}
+
+$readme = @'
+Reel 1.2.0 for Windows x64
+
+Extract the entire ZIP to a writable folder and run Reel\Reel.exe.
+On first launch, Reel asks for permission to download five playback
+packages. You'll need an internet connection for this step. Keep the
+Reel folder together when moving the player. Setup requires a recent Windows
+system tar.exe with Zstandard support. Allow 500 MB free during setup.
+
+Press Ctrl+O to open a file, Ctrl+D to open a disc or F for fullscreen.
+Ctrl+E opens export options. Optional encoders are separate downloads.
+Read the compatibility notes and export guide on the project site.
+
+Project
+https://bobworks-xr.github.io/reel-media-player/
+
+Source code and build instructions
+https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.2.0
+
+Reel is free software under the GNU General Public License, version 3
+or later. See Licenses for the full terms and third-party notices.
+'@
+
+[IO.Directory]::CreateDirectory($folder) | Out-Null
+# Use an explicit allowlist. The local publish folder also contains playback DLLs.
+$zip = [IO.Compression.ZipFile]::Open($Destination, [IO.Compression.ZipArchiveMode]::Create)
+try {
+    $app = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $exe.FullName, 'Reel/Reel.exe')
+    foreach ($notice in $notices) {
+        [IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $notice.FullName, "Reel/Licenses/$($notice.Name)") | Out-Null
+    }
+    $entry = $zip.CreateEntry('Reel/README.txt')
+    $entry.LastWriteTime = $app.LastWriteTime
+    $writer = [IO.StreamWriter]::new($entry.Open(), [Text.UTF8Encoding]::new($false))
+    try { $writer.WriteLine($readme) } finally { $writer.Dispose() }
+} finally {
+    $zip.Dispose()
+}
+
+$hash = Get-FileHash -LiteralPath $Destination -Algorithm SHA256
+$line = $hash.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($Destination)
+$stream = [IO.File]::Open($sums, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
+try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes($line + "`n")
+    $stream.Write($bytes, 0, $bytes.Length)
+} finally {
+    $stream.Dispose()
+}
+Write-Output $line

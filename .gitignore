@@ -1,0 +1,35 @@
+# Local build and installer outputs
+**/bin/
+**/obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.log
+*.pdb
+*.dll
+*.exe
+*.zip
+*.nupkg
+*.zst
+/.build/
+/dist/
+/Runtime/
+/.reel-*/
+/fixture-run/
+/Evidence/
+/Upstream/
+# Never commit movie data, disc images or local configuration
+*.iso
+*.mkv
+*.m2ts
+*.ssif
+*.mpls
+*.ifo
+*.mp4
+*.vob
+*.cfg
+*.key
+*.pem
+.env
+.env.*

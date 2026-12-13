@@ -1,0 +1,39 @@
+Reel for Windows x64
+Copyright 2026 BOBWORKS-XR and Reel contributors
+
+Reel is licensed under GNU GPL version 3 or any later version. It is
+provided without warranty. See GPL-3.0.txt. Source and build instructions
+are available at https://github.com/BOBWORKS-XR/reel-media-player
+
+The public Windows ZIP contains Reel with Microsoft's self-contained .NET
+and Windows Desktop runtimes 10.0.16. Their MIT licenses and third-party
+notices are included here. See https://github.com/dotnet/runtime and
+https://github.com/dotnet/winforms.
+
+On approval, the portable build downloads unmodified dependency packages
+directly from their upstream repositories. The separate shared components
+retain their original licenses. Build scripts restore these at build time.
+All package digests are in the source. These are the package sources and
+their corresponding upstream projects.
+
+VideoLAN.LibVLC.Windows.GPL 3.0.24 (GPL-2.0-or-later)
+https://www.nuget.org/packages/VideoLAN.LibVLC.Windows.GPL/3.0.24
+https://download.videolan.org/pub/videolan/vlc/3.0.24/vlc-3.0.24.tar.xz
+See VLC-COPYING.txt and VLC-AUTHORS.txt.
+
+LibVLCSharp 3.10.2 (LGPL-2.1-or-later)
+https://www.nuget.org/packages/LibVLCSharp/3.10.2
+https://code.videolan.org/videolan/LibVLCSharp/-/tree/3082c09ca955131c705fc4767fde03e9c4a14999
+
+MSYS2 UCRT64 shared libraries (LGPL-2.1-or-later)
+https://repo.msys2.org/mingw/sources/mingw-w64-libaacs-0.12.0-1.src.tar.zst
+https://repo.msys2.org/mingw/sources/mingw-w64-libgcrypt-1.12.5-1.src.tar.zst
+https://repo.msys2.org/mingw/sources/mingw-w64-libgpg-error-1.62-1.src.tar.zst
+See the respective COPYING and copyright files. libaacs-0.dll is installed
+as libaacs.dll. All library content remains unchanged. To test compatible
+modified libraries update the hashes in the supplied source and rebuild.
+Reel permits modification and reverse engineering for debugging changes.
+
+FFmpeg, FFprobe and bdtools are optional external command-line programs.
+They are acquired separately and are not included in the release.
+No movie data, disc credentials or commercial playback licenses are provided.
