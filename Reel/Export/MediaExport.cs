@@ -182,7 +182,25 @@ internal static class MediaExport
         internal readonly List<string> Video=[], Audio=[], Subtitles=[];
         internal int Chapters;
         internal string Container="";
-        internal double Duration;
+        internal double Duration,PrimaryVideoDuration;
+
+        // MP4 reports seconds directly. FFmpeg writes a per-track DURATION
+        // tag in Matroska with nanosecond precision (HH:MM:SS.sssssssss).
+        private static double StreamSeconds(string[] fields)
+        {
+            foreach(string field in fields)
+            {
+                if(field.StartsWith("duration=",StringComparison.Ordinal) &&
+                   double.TryParse(field.AsSpan(9),CultureInfo.InvariantCulture,out double seconds))
+                    return seconds;
+                if(field.StartsWith("tag:duration=",IgnoreCase) && field[13..].Split(':') is [var h,var m,var s] &&
+                   int.TryParse(h,NumberStyles.None,CultureInfo.InvariantCulture,out int hours) &&
+                   int.TryParse(m,NumberStyles.None,CultureInfo.InvariantCulture,out int minutes) && minutes<60 &&
+                   double.TryParse(s,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out seconds) && seconds<60)
+                    return hours*3600d+minutes*60+seconds;
+            }
+            return 0;
+        }
         internal void Read(string line)
         {
             if(line.StartsWith("chapter|",StringComparison.Ordinal))Chapters++;
@@ -190,8 +208,13 @@ internal static class MediaExport
                 line.Contains("codec_tag_string=enca",IgnoreCase))throw new InvalidDataException(Protected);
             if(line.StartsWith("stream|",StringComparison.Ordinal) && !line.Contains("attached_pic=1"))
             {
-                string codec=line.Split('|').FirstOrDefault(f=>f.StartsWith("codec_name=")) ?? "";
-                if(line.Contains("codec_type=video"))Video.Add(codec);
+                string[] fields=line.Split('|');
+                string codec=fields.FirstOrDefault(f=>f.StartsWith("codec_name=")) ?? "";
+                if(line.Contains("codec_type=video"))
+                {
+                    if(Video.Count==0)PrimaryVideoDuration=StreamSeconds(fields);
+                    Video.Add(codec);
+                }
                 if(line.Contains("codec_type=audio"))Audio.Add(codec);
                 if(line.Contains("codec_type=subtitle"))Subtitles.Add(codec);
             }
@@ -213,7 +236,7 @@ internal static class MediaExport
         string[] sample=staged || source.DvdTitle!=null || source.BluRayPlaylist!=null ? ["-read_intervals","%+#256"] : [];
         await ExecuteAsync(tools,"ffprobe.exe",
             ["-v","error",..sample,"-show_entries",
-             "stream=codec_type,codec_name,codec_tag_string:stream_disposition=attached_pic:stream_side_data=side_data_type:"+
+             "stream=codec_type,codec_name,codec_tag_string,duration:stream_tags=duration:stream_disposition=attached_pic:stream_side_data=side_data_type:"+
              "packet_side_data=side_data_type:chapter=start_time:format=duration,format_name","-of","compact",..Input(source,staged)],
             info.Read,token,bluRay:source.BluRayPlaylist!=null);
         if(source.BluRayPlaylist!=null && info.Video.Count==0)
@@ -287,7 +310,9 @@ internal static class MediaExport
                    us>=0 && us<=TimeSpan.MaxValue.Ticks/10)progress.Report(TimeSpan.FromTicks(us*10));
             },token,bluRay:timing!=null);
             var result=await ProbeAsync(tools.Folder,new ExportSource(temp),token,staged:true);
-            if(timing!=null && !MatchesDuration(timing.Seconds,result.Duration))
+            // A complete soundtrack can mask missing video at the end of a Blu-ray.
+            if(timing!=null && (!MatchesDuration(timing.Seconds,result.Duration) ||
+                                !MatchesDuration(timing.Seconds,result.PrimaryVideoDuration)))
                 throw new InvalidDataException(ReadFailure);
             bool matches=format==ExportFormat.Mkv
                 ? result.Container.StartsWith("matroska") && result.Video.SequenceEqual(input.Video) && result.Audio.SequenceEqual(input.Audio)

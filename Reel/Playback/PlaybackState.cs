@@ -23,6 +23,10 @@ public sealed record PlaybackState
     public float Rate { get; init; } = 1;
     public bool HasVideo { get; init; }
     public string? Error { get; init; }
+    // An advisory message is not a terminal failure. A read may recover.
+    public string? StartupHint { get; init; }
+    public bool UsesAacs { get; init; }
+    public long InputBytes { get; init; }
     public IReadOnlyList<Choice> AudioTracks { get; init; } = Array.Empty<Choice>();
     public IReadOnlyList<Choice> SubtitleTracks { get; init; } = Array.Empty<Choice>();
     public IReadOnlyList<Choice> Titles { get; init; } = Array.Empty<Choice>();

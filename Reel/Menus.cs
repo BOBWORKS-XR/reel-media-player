@@ -96,7 +96,7 @@ internal sealed partial class MainWindow
     {
         var drives=Discs.Drives();
         if(drives.Length==0)Row(rows,"No optical drives detected");
-        foreach(var root in drives)Row(rows,$"Open disc   {root[..2]}",()=>LoadPaths([root]),drives.Length==1?"Ctrl+D":"");
+        foreach(var root in drives)Row(rows,$"Open disc   {root[..2]}",()=>LoadPaths([root],drives),drives.Length==1?"Ctrl+D":"");
         Row(rows,"Open disc folder…",OpenFolder);
     }
     private void MediaMenu()=>ShowMenu(media,m=>

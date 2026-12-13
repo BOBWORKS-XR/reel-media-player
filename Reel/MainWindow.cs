@@ -29,6 +29,8 @@ internal sealed partial class MainWindow : Form
     private string? fault;
     private string[] pendingRoots=[];
     private CancellationTokenSource? probe;
+    private DiscStartup? startup;
+    private readonly bool saveTiming;
     private WindowStateInfo saved;
     private long touched,seekTarget=-1,seekUntil;
     private Point lastPointer;
@@ -41,6 +43,7 @@ internal sealed partial class MainWindow : Form
     {
         initial=paths;
         log=diagnostics??(_=>{});
+        saveTiming=diagnostics==null;
         Text="Reel";
         AutoScaleMode=AutoScaleMode.None;
         BackColor=Color.Black;ForeColor=Ui.Bright;
@@ -120,6 +123,7 @@ internal sealed partial class MainWindow : Form
     {
         base.OnShown(e);
         player=new Player(video.Handle,log);
+        player.Prepare();
         timer.Start();
         UpdateState();
         if(initial.Length>0)LoadPaths(initial);

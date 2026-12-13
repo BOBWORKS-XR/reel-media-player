@@ -11,7 +11,7 @@ internal sealed partial class MainWindow
         if(exportWindow!=null || closing)return;
         using var form=new ExportWindow(current,state.Title,root=>
             string.Equals(current?.OpticalRoot,root,StringComparison.OrdinalIgnoreCase) ||
-            pendingRoots.Contains(root,StringComparer.OrdinalIgnoreCase));
+            pendingRoots.Contains(root,StringComparer.OrdinalIgnoreCase) || !ReleaseOf(root).IsCompleted);
         exportWindow=form;
         try {form.ShowDialog(this);}
         finally {exportWindow=null;}
@@ -175,7 +175,7 @@ internal sealed class ExportWindow : TaskWindow
             if(knownDrive!=null || (root.Length==3 && new DriveInfo(root).DriveType==DriveType.CDRom))
             {
                 PhysicalRoot=root;
-                if(inUse(root))throw new IOException("Close Export and press Ctrl+S to stop playback. Reopen Export and select the disc drive.");
+                if(inUse(root))throw new IOException("Reel is still using this drive. Stop playback with Ctrl+S and wait for the drive to finish closing before retrying.");
             }
             var result=await Task.Run(()=>Catalog(path,folder,scan.Token));
             if(IsDisposed || revision!=request)return;

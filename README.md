@@ -2,7 +2,7 @@
 
 Reel plays local video, music, DVDs and compatible Blu-ray titles in a native Windows desktop app. Drag in an MKV, open a disc or queue a folder. The picture stays clear of ads and pop-ups, even on pause.
 
-**[Download Reel 1.3.0 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.0/Reel-1.3.0-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.0) · [Build from source](#build-from-source)
+**[Download Reel 1.3.1 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.1/Reel-1.3.1-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.1) · [Build from source](#build-from-source)
 
 [![Reel fullscreen playing a sunset animation with the compact timeline, chapter controls and subtitles at the bottom](docs/assets/reel-fullscreen.png)](https://bobworks-xr.github.io/reel-media-player/)
 
@@ -26,11 +26,19 @@ You can play local media offline after setup. Keep the Reel folder together when
 
 **Disc compatibility.** Reel plays titles directly and skips interactive disc menus. Physical DVDs reporting CSS or unreadable protection metadata are declined. Protected Blu-ray and 4K UHD playback depends on the disc, drive and playback environment. Reel includes no commercial decryption license, keys or movie content. A working title on one PC doesn't establish compatibility on another. HDR passthrough and Dolby Vision have not been verified.
 
+### When a disc takes a long time to start
+
+Reel starts the playback engine in the background. The first launch on a writable local drive can take longer while Reel indexes the plugins. Open Disc shows the step in progress and the elapsed time. Press **Ctrl+S** to cancel. If you see **Releasing the drive**, Windows or the playback library is still finishing a read. Reel waits before trying that drive again.
+
+The initial disc check has a 15-second limit. If a Blu-ray title opens without producing any playable tracks, Reel reports the problem after eight seconds. Other disc startup attempts have an overall 25-second limit, excluding pauses. These limits apply to the on-screen response. The drive can take longer to release. Reading the chapter list alone does not establish that the player can decode the movie.
+
+Reel keeps the last disc startup report in `%LOCALAPPDATA%\Reel\disc-startup.log` on this computer. It includes stage timings, protection indicators and playback counters. It omits filenames, paths, movie titles, drive letters and raw library messages.
+
 ## Export
 
 Press **Ctrl+S** to stop disc playback, then **Ctrl+E** to open **Media → Export**. Choose a local file, an optical drive or a complete unprotected disc folder. Choose a DVD title or Blu-ray playlist. Reel lists the longest Blu-ray playlists first and shows the runtime and chapter count so you can check the cut. Choose a new filename on your PC or network share. Existing files are preserved.
 
-**For a 4K Blu-ray backup**, choose **Disc or folder**, select the drive and use **MKV · Original quality**. Reel tries the selected playlist through FFmpeg and the local playback libraries. It checks the output duration against the playlist and rejects detected read errors before publishing the file. An optical drive can keep retrying a damaged area after you press Cancel.
+**For a 4K Blu-ray backup**, choose **Disc or folder**, select the drive and use **MKV · Original quality**. Reel tries the selected playlist through FFmpeg and the local playback libraries. It checks both the output duration and the primary video track duration against the playlist and rejects detected read errors before publishing the file. An optical drive can keep retrying a read after you press Cancel.
 
 | Output | How it works | Optional tools |
 | --- | --- | --- |

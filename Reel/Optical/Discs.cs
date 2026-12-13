@@ -9,6 +9,7 @@ using System.Text;
 namespace Reel.Optical;
 
 public enum DiscKind { Dvd, BluRay, AudioCd, Unknown }
+public enum ProbeStep { Drive, Volume, Index, Reader, Dvd, Cd, Release }
 
 public sealed record DiscSource(string Root, DiscKind Kind, string Label, string Mrl,
     string[] Options, bool IsPhysical, string? Warning)
@@ -65,7 +66,7 @@ public static class Discs
 
     // Never call from the drive list or a device notification. No autoplay, eject,
     // exclusive volume handles, retained directory enumerators or polling.
-    public static DiscSource Probe(string path)
+    public static DiscSource Probe(string path, Action<ProbeStep>? step = null)
     {
         var (root, hint) = Normalize(path);
         bool physical = IsOpticalRoot(root);
@@ -73,7 +74,7 @@ public static class Discs
         bool changed = SetThreadErrorMode(GetThreadErrorMode() | FailCriticalErrors, out uint prior);
         try
         {
-            return Inspect(root, hint, physical);
+            return Inspect(root, hint, physical, step);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -90,14 +91,16 @@ public static class Discs
         }
     }
 
-    private static DiscSource Inspect(string root, DiscKind hint, bool physical)
+    private static DiscSource Inspect(string root, DiscKind hint, bool physical, Action<ProbeStep>? step)
     {
         string label = Path.GetFileName(root);
         if (physical)
         {
+            step?.Invoke(ProbeStep.Drive);
             var drive = new DriveInfo(root);
             if (!drive.IsReady)
                 throw new IOException($"{root[..2]} is not ready. Insert a disc and choose Open Disc again.");
+            step?.Invoke(ProbeStep.Volume);
             try { label = drive.VolumeLabel.Trim(); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -106,13 +109,18 @@ public static class Discs
         }
         if (string.IsNullOrWhiteSpace(label)) label = root;
 
-        if (!Directory.Exists(root))
+        // DriveInfo.IsReady already checked the physical root. Resolve each
+        // index only once per insertion request. Never cache across requests.
+        step?.Invoke(ProbeStep.Index);
+        if (!physical && !Directory.Exists(root))
             throw new DirectoryNotFoundException($"Cannot read {root}. Check that the folder or drive is available.");
 
-        if (hint == DiscKind.BluRay || (hint != DiscKind.Dvd && HasBluRayIndex(root)))
+        bool bluRay = hint != DiscKind.Dvd && HasBluRayIndex(root);
+        if (hint == DiscKind.BluRay || bluRay)
         {
-            if (!HasBluRayIndex(root))
+            if (!bluRay)
                 throw new InvalidDataException("Missing BDMV index. Choose the root of a complete Blu-ray folder.");
+            step?.Invoke(ProbeStep.Reader);
             // Always address the complete title structure. Never retry individual streams.
             bool marked = ProtectionIndicator(root) != null;
             if (marked && ExternalProviderPresent())
@@ -123,16 +131,19 @@ public static class Discs
                 [":no-bluray-menu"], physical, null) { HasProtectionIndicators = marked };
         }
 
-        if (hint == DiscKind.Dvd || HasDvdIndex(root))
+        bool dvd = HasDvdIndex(root);
+        if (hint == DiscKind.Dvd || dvd)
         {
-            if (!HasDvdIndex(root))
+            if (!dvd)
                 throw new InvalidDataException("Missing VIDEO_TS.IFO. Choose the root of a complete DVD-Video folder.");
+            step?.Invoke(ProbeStep.Dvd);
             if (physical) DvdCopyright.RequireClear(root, label);
             return new DiscSource(root, DiscKind.Dvd, label, Mrl("dvdsimple", root), [], physical, null);
         }
 
         if (physical)
         {
+            step?.Invoke(ProbeStep.Cd);
             int tracks = Directory.EnumerateFiles(root, "*.cda", SearchOption.TopDirectoryOnly).Count();
             if (tracks > 0)
                 return new DiscSource(root, DiscKind.AudioCd, label, Mrl("cdda", root),

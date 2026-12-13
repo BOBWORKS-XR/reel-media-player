@@ -18,7 +18,7 @@ internal sealed partial class MainWindow
     private void OpenDisc()
     {
         var roots=Discs.Drives();
-        if(roots.Length==1)LoadPaths(roots);
+        if(roots.Length==1)LoadPaths(roots,roots);
         else ShowMenu(disc.Visible?disc:media,m=>DriveItems(m.Items));
     }
     private void AddSubtitle()
@@ -28,7 +28,15 @@ internal sealed partial class MainWindow
         if(picker.ShowDialog(this)==DialogResult.OK)player.AddSubtitle(picker.FileName);
     }
 
-    private async void LoadPaths(string[] paths)
+    // Cancel stops using a result immediately, but it cannot interrupt a
+    // synchronous Windows read. Keep that read visible to retries and export.
+    private readonly List<(string[] Roots, DiscStartup Attempt, Task Released)> reads=[];
+    private bool releasing;
+    private Task ReleaseOf(string root) =>
+        reads.FirstOrDefault(r=>r.Attempt.Started &&
+            r.Roots.Contains(root,StringComparer.OrdinalIgnoreCase)).Released ?? player.DriveReleased(root);
+
+    private async void LoadPaths(string[] paths,string[]? drives=null)
     {
         if(closing || paths.Length==0)return;
         var subtitles=paths.Where(Sources.Subtitle).ToArray();
@@ -39,24 +47,33 @@ internal sealed partial class MainWindow
             else Fail("Open a video first, then drop the subtitle file on the player.");
             return;
         }
+        EndStartup("Replaced");
         CancelProbe();
+        var attempt=startup=new DiscStartup();
         var cts=probe=new CancellationTokenSource();
         var token=cts.Token;
         pendingRoots=paths.Select(p=>Path.GetPathRoot(p)??"").Where(r=>r.Length==3).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         opening=true;active=false;fault=null;current=null;seekTarget=-1;
         items.Clear();index=-1;
         if(player.Snapshot().Status is not ("Stopped" or "Idle"))player.Stop();
+        Task release=Task.WhenAll(pendingRoots.Select(ReleaseOf));
+        var finished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if(!release.IsCompleted)attempt.Probing(ProbeStep.Release);
+        else if(drives!=null)attempt.Probing(ProbeStep.Drive);
         state=new();
         ArtworkState("Opening media…","",Symbol.Play);
         home.Visible=true;
         UpdateState();
         try
         {
-            List<Item> result=await Task.Run(()=>Sources.Resolve(paths,token),token);
+            await release.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+            reads.Add((pendingRoots,attempt,finished.Task));
+            List<Item> result=await Task.Run(()=>Sources.Resolve(paths,token,drives,attempt.Probing),token);
             if(token.IsCancellationRequested || closing)return;
             items.AddRange(result);
             opening=false;pendingRoots=[];
-            StartItem(0);
+            StartItem(0,attempt);
             foreach(string path in subtitles)player.AddSubtitle(path);
         }
         catch(OperationCanceledException) when(token.IsCancellationRequested) { }
@@ -68,26 +85,40 @@ internal sealed partial class MainWindow
         }
         finally
         {
+            reads.RemoveAll(r=>r.Attempt==attempt);
+            finished.TrySetResult();
             if(ReferenceEquals(probe,cts)){probe=null;pendingRoots=[];}
             cts.Dispose();
         }
     }
 
     private void CancelProbe(){probe?.Cancel();probe=null;opening=false;pendingRoots=[];}
-    private void StartItem(int i)
+    private void EndStartup(string result)
+    {
+        if(startup is {Started:true} attempt)log(attempt.Finish(result,state,saveTiming));
+        startup=null;
+    }
+    private void StartItem(int i,DiscStartup? attempt=null)
     {
         if(i<0||i>=items.Count||closing)return;
+        if(startup!=attempt)EndStartup("Replaced");
         index=i;
         current=items[i];active=true;opening=false;selectedDvdTitle=false;
         fault=null;seekTarget=-1;preview=null;
         Text=$"{current.Name} — Reel";
         header.Invalidate();
-        if(current.Disc is {} discSource)player.Open(discSource.Mrl,discSource.Options);
-        else player.Open(current.Path);
+        if(current.Disc is {} discSource)
+        {
+            startup=attempt??new DiscStartup();
+            startup.Open(discSource);
+            player.Open(discSource.Mrl,discSource.Options,current.OpticalRoot);
+        }
+        else {startup=null;player.Open(current.Path,opticalRoot:current.OpticalRoot);}
         UpdateState();
     }
     private void Fail(string message)
     {
+        EndStartup("Failed");
         Stop();fault=message;
         ArtworkState("Unable to play",message,Symbol.Alert);
         log("Open failed.");
@@ -96,6 +127,7 @@ internal sealed partial class MainWindow
     private void Stop()
     {
         if(closing)return;
+        EndStartup("Stopped");
         CancelProbe();player.Stop();active=false;fault=null;
         // Never retain an optical source after Stop. A subsequent open will probe
         // the disc that is actually in the drive, even if a notification was lost.
@@ -171,6 +203,19 @@ internal sealed partial class MainWindow
     private void UpdateState()
     {
         if(closing || player==null)return;
+        if(!active && !opening)
+        {
+            bool busy=player.ActiveDrive!=null || reads.Any(r=>r.Attempt.Started);
+            if(busy || releasing)
+            {
+                releasing=busy;
+                string detail=busy?"Releasing the drive…":"or drop files anywhere";
+                if(fault!=null)ArtworkState("Unable to play",busy?fault+"\n"+detail:fault,Symbol.Alert);
+                else ArtworkState("",detail);
+            }
+        }
+        else releasing=false;
+        if(opening && startup is {Started:true} && !ShowStartup())return;
         if(active)
         {
             var s=state=player.Snapshot();
@@ -196,7 +241,12 @@ internal sealed partial class MainWindow
                 selectedDvdTitle=true;
                 if(longest!=null && Duration(longest)>0 && longest.Id!=s.Title)SelectTitle(longest.Id);
             }
-            if(s.HasVideo && s.Status is "Playing" or "Paused" or "Buffering")home.Visible=false;
+            if(startup!=null && startup.HasOutput(s))EndStartup("Playback started");
+            if(startup!=null)
+            {
+                if(!ShowStartup())return;
+            }
+            else if(s.HasVideo && s.Status is "Playing" or "Paused" or "Buffering")home.Visible=false;
             else if(s.Status is "Playing" or "Paused" && s.DecodedAudio>0 && !s.HasVideo)
             {
                 ArtworkState(current?.Name??"Audio",s.Status=="Paused"?"Paused":"Now playing",Symbol.Note);home.Visible=true;
@@ -229,6 +279,22 @@ internal sealed partial class MainWindow
         if(!hidden && active)transport.Invalidate(new Rectangle(0,0,transport.Width,SingleRow?transport.Height:this.U(30)));
 
         CheckChrome();
+    }
+
+    private bool ShowStartup()
+    {
+        var attempt=startup!;
+        long elapsed=attempt.Elapsed;
+        var (stage,error)=attempt.Check(elapsed,opening,player.EngineReady,state);
+        if(error!=null)
+        {
+            EndStartup("Timed out");
+            Fail(error);
+            return false;
+        }
+        ArtworkState(stage,$"{elapsed/1000} s   ·   Ctrl+S to stop",Symbol.Disc);
+        home.Visible=true;
+        return true;
     }
 }
 

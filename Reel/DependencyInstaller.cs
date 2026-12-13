@@ -41,6 +41,7 @@ internal static class DependencyInstaller
         "LibVLCSharp.dll", "libaacs.dll", "libgcrypt-20.dll", "libgpg-error-0.dll",
         Vlc+"libvlc.dll", Vlc+"libvlccore.dll", Vlc+"plugins/codec/libavcodec_plugin.dll",
         Vlc+"plugins/access/liblibbluray_plugin.dll", Vlc+"plugins/access/libdvdread_plugin.dll",
+        Vlc+"plugins/demux/libts_plugin.dll", // Blu-ray chains the MPEG-TS demuxer after opening the title.
         Vlc+"plugins/demux/libmkv_plugin.dll", Vlc+"plugins/demux/libmp4_plugin.dll"
     ];
 

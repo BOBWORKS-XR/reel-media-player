@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using LibVLCSharp.Shared;
@@ -24,6 +25,14 @@ public sealed class Player : IDisposable
     private readonly Task _worker;
     private int _requested;
     private volatile PlaybackState _snapshot = new();
+    // Stop requests are asynchronous. Keep the drive busy until the native
+    // reader has actually let go, including after an early error notification.
+    private sealed record DriveUse(string Root,TaskCompletionSource Done);
+    private volatile DriveUse? _drive;
+    internal string? ActiveDrive => _drive?.Root;
+    internal Task DriveReleased(string root) =>
+        _drive is {} use && string.Equals(root,use.Root,StringComparison.OrdinalIgnoreCase)
+            ? use.Done.Task : Task.CompletedTask;
 
     // Worker-owned fields.
     private LibVLC? _vlc;
@@ -40,8 +49,11 @@ public sealed class Player : IDisposable
 #endif
 
     // A fresh object per input keeps old callbacks away from the next title.
-    private sealed class Signals
+    private sealed class Signals(int generation, bool bluRay)
     {
+        public readonly int Generation = generation;
+        public readonly bool BluRay = bluRay;
+        public volatile bool UsesAacs;
         public volatile bool Failed;
         public volatile string? Decoder;
         public volatile string? Hint;
@@ -59,13 +71,48 @@ public sealed class Player : IDisposable
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
-    public PlaybackState Snapshot() => _snapshot;
+    public PlaybackState Snapshot()
+    {
+        var state = _snapshot;
+        var signals = _signals;
+        // A native poll can block on optical I/O. Let the UI see a new error
+        // without waiting for the worker or carrying it into the next input.
+        if (signals == null || !signals.BluRay || signals.Generation != Volatile.Read(ref _requested) ||
+            state.DisplayedPictures > 0 || state.Status is "Stopped" or "Ended" or "Error") return state;
+        var hint = signals.Hint;
+        bool aacs = signals.UsesAacs;
+        return state.StartupHint == hint && state.UsesAacs == aacs ? state :
+            state with { StartupHint = hint, UsesAacs = aacs };
+    }
 
-    public void Open(string source, string[]? options = null)
+    public bool EngineReady => Volatile.Read(ref _vlc) != null;
+
+    // Overlap native plugin discovery with an explicit drive probe. No media
+    // access or state change here. Open still owns reporting startup failures.
+    public void Prepare()
+    {
+        lock (_gate)
+        {
+            if (_queue.IsAddingCompleted) return;
+            _queue.Add(() =>
+            {
+                if (_vlc != null || _queue.IsAddingCompleted) return;
+                try { _vlc = Initialize(); }
+                catch (Exception ex) { Log($"LibVLC preparation failed ({ex.GetType().Name})."); }
+            });
+        }
+    }
+
+    public void Open(string source, string[]? options = null, string? opticalRoot = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         string[] copy = options?.ToArray() ?? [];
-        Replace("Opening", () => Start(source, copy));
+        Replace("Opening", () =>
+        {
+            if (opticalRoot != null)
+                _drive = new DriveUse(opticalRoot,new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            if (_generation == Volatile.Read(ref _requested)) Start(source, copy);
+        });
     }
 
     public void Stop() => Replace(null, () => Publish(Blank("Stopped")));
@@ -218,17 +265,48 @@ public sealed class Player : IDisposable
         }
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint GetModuleHandleW(string name);
+
+    // VLC 3 src/modules/bank.c writes a cache for every plugin path on reset.
+    // Only opt in for our own local runtime with no additional search paths.
+    private static bool CanIndexPlugins(string directory, string plugins)
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("VLC_PLUGIN_PATH")) ||
+            GetModuleHandleW(Path.Combine(directory, "libvlccore.dll")) == 0) return false;
+        try
+        {
+            if (directory.StartsWith(@"\\", StringComparison.Ordinal) ||
+                new DriveInfo(directory).DriveType != DriveType.Fixed) return false;
+            for (var dir = new DirectoryInfo(plugins); dir != null; dir = dir.Parent)
+                if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
+            return !File.GetAttributes(Path.Combine(directory, "libvlccore.dll")).HasFlag(FileAttributes.ReparsePoint)
+                && !Path.Exists(Path.Combine(plugins, "plugins.dat"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     private LibVLC Initialize()
     {
+        var startup = Stopwatch.StartNew();
+        Log("Initializing playback engine.");
         string directory = Path.Combine(AppContext.BaseDirectory, "libvlc", "win-x64");
         Core.Initialize(directory);
+        string plugins = Path.Combine(directory, "plugins");
+        bool index = CanIndexPlugins(directory, plugins);
         // DirectSound uses the stream's own sound buffer for gain and mute.
         // In particular, do not move a Windows device or session volume slider.
-        var vlc = new LibVLC("--ignore-config", "--no-video-title-show", "--no-osd",
+        string[] options = ["--ignore-config", "--no-video-title-show", "--no-osd",
             "--no-interact", "--no-metadata-network-access", "--no-auto-preparse",
-            "--stats", "--aout=directsound", "--no-volume-save");
+            "--stats", "--aout=directsound", "--no-volume-save"];
+        if (index)
+        {
+            Log("Indexing the local playback plugins.");
+            options = [.. options, "--reset-plugins-cache"];
+        }
+        var vlc = new LibVLC(options);
         vlc.Log += NativeLog;
-        Log($"LibVLC {vlc.Version}, x64, hardware decoding requested.");
+        Log($"LibVLC {vlc.Version}, x64, hardware decoding requested. Ready in {startup.ElapsedMilliseconds} ms.");
         return vlc;
     }
 
@@ -252,7 +330,7 @@ public sealed class Player : IDisposable
         // Native plugin discovery on a cold machine can outlast the user's
         // initial Open command. Do not start a superseded file or touch a disc.
         if (_generation != Volatile.Read(ref _requested)) return;
-        var signals = _signals = new Signals();
+        var signals = _signals = new Signals(_generation, _kind == "bluray");
         _pauseRequested = _pausePending = false;
         _media = new Media(_vlc, separator < 0 ? Path.GetFullPath(source) : source,
             separator < 0 ? FromType.FromPath : FromType.FromLocation);
@@ -281,25 +359,51 @@ public sealed class Player : IDisposable
         string text = e.Message;
         if (e.Module == "avcodec" && text.Contains("for hardware decoding", StringComparison.OrdinalIgnoreCase))
             signals.Decoder = text;
+        else if (signals.BluRay && e.Module == "libbluray" &&
+                 text.StartsWith("Disc is using AACS", StringComparison.OrdinalIgnoreCase))
+            signals.UsesAacs = true;
         else if (e.Level == LogLevel.Error)
         {
-            if (text.Contains("needs a library for AACS decoding", StringComparison.OrdinalIgnoreCase))
-                signals.Hint = "Reel couldn't load its Blu-ray library. Keep the complete application folder together.";
-            else if (text.Contains("Blu-ray Disc is corrupted",StringComparison.OrdinalIgnoreCase))
-                signals.Hint = "Reel couldn't read this Blu-ray. Check the disc or folder, then try Open Disc again.";
-            else if (text.Contains("AACS", StringComparison.OrdinalIgnoreCase) ||
-                     text.Contains("BD+", StringComparison.OrdinalIgnoreCase))
-                signals.Hint ??= "Reel couldn't open this protected title with the playback configuration on this PC.";
+            if (signals.BluRay && BluRayDiagnostic(text) is string reason)
+                signals.Hint = reason;
             else if (text.Contains("access denied", StringComparison.OrdinalIgnoreCase))
-                signals.Hint ??= "Access denied. Check the file permissions and whether another player is using the drive.";
+                signals.Hint ??= "Reel was denied access. Check permissions and whether another player is using the drive.";
             else if (text.Contains("no suitable decoder", StringComparison.OrdinalIgnoreCase))
-                signals.Hint ??= "No decoder is available for this media format.";
+                signals.Hint ??= "Reel found no suitable decoder for this media format.";
         }
+    }
+
+    // VLC 3 modules/access/bluray.c emits these as log errors with --no-interact.
+    // AACS detection and metadata warnings alone do not indicate failure.
+    internal static string? BluRayDiagnostic(string text)
+    {
+        bool Has(string value) => text.Contains(value, StringComparison.OrdinalIgnoreCase);
+        if (Has("needs a library for AACS decoding"))
+            return "Reel couldn't load the AACS library. Keep the complete Reel folder together.";
+        if (Has("Missing AACS configuration") || Has("in AACS config file"))
+            return "Reel couldn't open this protected title. The AACS reader's configuration is missing or incomplete.";
+        if (Has("AACS Host certificate revoked"))
+            return "Reel couldn't authenticate this title. The AACS reader reported a revoked certificate.";
+        if (Has("AACS MMC failed"))
+            return "Reel couldn't complete AACS communication with the Blu-ray drive.";
+        if (Has("This disc seems to be encrypted") || Has("Unable decrypt unit"))
+            return "Reel received encrypted Blu-ray data that the current reader couldn't decode.";
+        if (Has("library for BD+ decoding") || Has("BD+ decoding library does not work"))
+            return "Reel couldn't open this title because its BD+ reader is missing or unavailable.";
+        if (Has("Blu-ray Disc is corrupted"))
+            return "Reel couldn't read the Blu-ray protection metadata.";
+        if (Has("Could not set the title") || Has("cannot select bd title") || Has("cannot play bd title"))
+            return "Reel found the Blu-ray but couldn't start the selected title.";
+        if (Has("bluray: read error") || Has("read from lba") || Has("seek to lba"))
+            return "Reel couldn't read the Blu-ray stream. Check the drive and playback configuration.";
+        return null;
     }
 
     private string Failure(Signals signals) => signals.Hint ?? _kind switch
     {
-        "bluray" => "Cannot read this Blu-ray. Check the disc and drive.",
+        "bluray" when signals.UsesAacs && _current.DecodedAudio == 0 && _current.DecodedVideo == 0 =>
+            "Reel found an AACS-protected title but received no playable stream. Check the drive and playback configuration.",
+        "bluray" => "Reel couldn't read a playable Blu-ray stream. Check the drive and selected title.",
         "dvd" or "dvdnav" or "dvdsimple" => "Cannot read this DVD. Check the disc and drive. Reel does not include licensed CSS playback.",
         "cdda" => "Cannot read the audio CD. Check the track and drive.",
         _ => "No playable video or audio found. The file may be damaged, protected or unsupported."
@@ -314,15 +418,31 @@ public sealed class Player : IDisposable
         var next = _current with
         {
             Status = state == VLCState.NothingSpecial ? "Opening" : state.ToString(),
+            InputBytes = Math.Max(_current.InputBytes, Math.Max(stats.ReadBytes, stats.DemuxReadBytes)),
+            StartupHint = stats.DisplayedPictures > 0 || _current.DisplayedPictures > 0 ? null : signals.Hint,
+            UsesAacs = signals.UsesAacs,
             DecodedAudio = Math.Max(stats.DecodedAudio, _current.DecodedAudio),
             DecodedVideo = Math.Max(stats.DecodedVideo, _current.DecodedVideo),
             DisplayedPictures = Math.Max(stats.DisplayedPictures, _current.DisplayedPictures),
             Decoder = signals.Decoder
         };
+        if (signals.BluRay)
+        {
+            if (next.UsesAacs && !_current.UsesAacs) Log("Blu-ray reports AACS protection.");
+            if (next.InputBytes > 0 && _current.InputBytes == 0) Log("First Blu-ray stream data.");
+            if (next.DecodedAudio > 0 && _current.DecodedAudio == 0) Log("First decoded Blu-ray audio.");
+            if (next.DecodedVideo > 0 && _current.DecodedVideo == 0) Log("First decoded Blu-ray video.");
+            if (next.DisplayedPictures > 0 && _current.DisplayedPictures == 0) Log("First Blu-ray picture displayed.");
+        }
         if (signals.Failed || state is VLCState.Error or VLCState.Ended or VLCState.Stopped)
         {
             _current = next;
-            if (signals.Failed || state == VLCState.Error ||
+            // A stream header alone can increment both decoder counters by
+            // one without presenting a frame. Preserve working audio-only titles.
+            if (signals.BluRay && next.DisplayedPictures == 0 && (next.HasVideo || next.DecodedVideo > 0) &&
+                next.DecodedAudio <= 1)
+                Finish("Error", signals.Hint ?? "Reel opened the Blu-ray title but received no playable video before it ended.");
+            else if (signals.Failed || state == VLCState.Error ||
                 (next.DecodedAudio == 0 && next.DecodedVideo == 0 && next.DisplayedPictures == 0))
                 Finish("Error", Failure(signals));
             else
@@ -398,13 +518,17 @@ public sealed class Player : IDisposable
 
     private void Finish(string status, string? error = null)
     {
-        Release();
-        Log(error ?? status);
-        Publish(_current with
+        var terminal = _current with
         {
             Status = status, Error = error, Seekable = false, Pausable = false, HasVideo = false,
             Time = status == "Ended" && _current.Length > 0 ? _current.Length : _current.Time
-        });
+        };
+        // Disc reads can hold libvlc_media_player_stop for seconds. Show a
+        // known failure immediately. Ended still guarantees handle release.
+        if (error != null) Publish(terminal);
+        Release();
+        Log(error ?? status);
+        if (error == null) Publish(terminal);
     }
 
     private void Release()
@@ -419,7 +543,11 @@ public sealed class Player : IDisposable
         finally
         {
             try { p?.Dispose(); }
-            finally { m?.Dispose(); }
+            finally
+            {
+                try { m?.Dispose(); }
+                finally { Interlocked.Exchange(ref _drive,null)?.Done.TrySetResult(); }
+            }
         }
         if (p != null)
             Log($"Released {_kind} in {watch.ElapsedMilliseconds} ms. Decoded {_current.DecodedVideo} video, " +

@@ -65,12 +65,13 @@ async Task Export(ExportSource source,string filename,ExportFormat format,string
     Expect(true,filename+" decodes");
 }
 
-async Task Reject(ExportSource source,string name,string expected)
+async Task Reject(ExportSource source,string name,string expected,ExportFormat format=ExportFormat.Mkv)
 {
-    try { await MediaExport.RunAsync(source,Dest("reject.mkv"),ExportFormat.Mkv,new Callback(_=>{}),token); }
+    string target=Dest(format==ExportFormat.Mkv?"reject.mkv":"reject.mp4");
+    try { await MediaExport.RunAsync(source,target,format,new Callback(_=>{}),token); }
     catch(Exception e) when(e is IOException or InvalidDataException)
     {
-        Expect(e.Message.Contains(expected,StringComparison.OrdinalIgnoreCase) && !File.Exists(Dest("reject.mkv")),
+        Expect(e.Message.Contains(expected,StringComparison.OrdinalIgnoreCase) && !File.Exists(target),
             name+" rejected: "+e.Message);
         return;
     }
@@ -157,6 +158,10 @@ try
     await Export(mkv,"Chapter test #2.mp4",ExportFormat.Mp4,"h264,aac,aac",4,92);
     await Export(new(Fixture("Formats/Café #1.mov")),"Café & #1.mp4",ExportFormat.Mp4,"h264,aac",0,12);
     await Export(new(Fixture("Silence.flac")),"Music.mp4",ExportFormat.Mp4,"aac",0,64);
+    string shortInput=Dest("short.mp4");
+    await Run("ffmpeg.exe","-v","error","-nostdin","-n","-i",Fixture("Sample.mp4"),
+        "-map","0:v:0","-t","0.5","-c","copy",shortInput);
+    await Export(new(shortInput),"brief.mkv",ExportFormat.Mkv,"h264",0,0.5);
     await Export(new(Fixture("DVD"),DvdTitle:2),"DVD.mkv",ExportFormat.Mkv,"mpeg2video,ac3,ac3",2,24);
     await Export(new(Fixture("DVD"),DvdTitle:2),"DVD.mp4",ExportFormat.Mp4,"h264,aac,aac",2,24);
     var bluRay=new ExportSource(Fixture("BluRay"),BluRayPlaylist:0);
@@ -216,9 +221,31 @@ try
     File.WriteAllBytes(playlist,longer);
     await Reject(testDisc,"playlist longer than its stream","Blu-ray read failed");
     File.WriteAllBytes(playlist,original);
+    // Keep all 192 seconds of audio, PCR and playlist marks. Replace only the
+    // video payload packets after frame 1,152 (48 seconds) with TS null packets.
+    string stream=Path.Combine(testDisc.Path,"BDMV","STREAM","00000.m2ts");
+    byte[] transport=File.ReadAllBytes(stream);
+    int pictures=0;
+    for(int n=4;n<transport.Length;n+=192)
+    {
+        if(transport[n]!=0x47)throw new InvalidDataException("Expected 192-byte M2TS packets.");
+        int pid=((transport[n+1]&0x1f)<<8)|transport[n+2];
+        if(pid!=0x1011 || (transport[n+3]&0x10)==0)continue;
+        if((transport[n+1]&0x40)!=0)pictures++;
+        if(pictures<=1152)continue;
+        transport[n+1]=0x1f;
+        transport[n+2]=0xff;
+        transport[n+3]=0x10;
+        transport.AsSpan(n+4,184).Fill(0xff);
+    }
+    Expect(pictures==4608,"generated Blu-ray has one video PES start for each frame");
+    File.WriteAllBytes(stream,transport);
+    foreach(var format in new[]{ExportFormat.Mkv,ExportFormat.Mp4})
+        await Reject(testDisc,format+" missing video tail with full audio","Blu-ray read failed",format);
+    File.Copy(Fixture("BluRay/BDMV/STREAM/00000.m2ts"),stream,overwrite:true);
     // FFmpeg 8.0.1 returned zero for this cut and wrote a 47.959 s movie
     // despite the unchanged 192 s playlist. Only modify the disposable copy.
-    using(var clip=File.OpenWrite(Path.Combine(testDisc.Path,"BDMV","STREAM","00000.m2ts")))
+    using(var clip=File.OpenWrite(stream))
         clip.SetLength(2146L*6144);
     await Reject(testDisc,"truncated Blu-ray","Blu-ray read failed");
     string encrypted=Dest("test.mp4");

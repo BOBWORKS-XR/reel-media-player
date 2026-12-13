@@ -110,6 +110,7 @@ internal static class Check
             "libvlc/win-x64/libvlc.dll","libvlc/win-x64/libvlccore.dll",
             "libvlc/win-x64/plugins/codec/libavcodec_plugin.dll",
             "libvlc/win-x64/plugins/access/libdvdread_plugin.dll",
+            "libvlc/win-x64/plugins/demux/libts_plugin.dll",
             "libvlc/win-x64/plugins/access/liblibbluray_plugin.dll"];
         Require(required.All(name=>File.Exists(Path.Combine(folder,name))),"playback libraries installed");
         Require(!Directory.EnumerateDirectories(folder,".reel-setup-*").Any(),"setup staging cleaned up");

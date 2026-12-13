@@ -12,7 +12,7 @@
     <VlcWindowsX86Enabled>false</VlcWindowsX86Enabled>
     <VlcWindowsArm64Enabled>false</VlcWindowsArm64Enabled>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <Authors>BOBWORKS-XR and Reel contributors</Authors>
     <RepositoryUrl>https://github.com/BOBWORKS-XR/reel-media-player</RepositoryUrl>
     <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>

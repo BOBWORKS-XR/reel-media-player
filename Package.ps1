@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$Published = (Join-Path $PSScriptRoot 'dist\Reel'),
-    [string]$Destination = (Join-Path $PSScriptRoot 'dist\Reel-1.3.0-win-x64.zip')
+    [string]$Destination = (Join-Path $PSScriptRoot 'dist\Reel-1.3.1-win-x64.zip')
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -21,7 +21,7 @@ foreach ($path in @($Destination, $sums)) {
 }
 
 $readme = @'
-Reel 1.3.0 for Windows x64
+Reel 1.3.1 for Windows x64
 
 Extract the entire ZIP to a writable folder and run Reel\Reel.exe.
 On first launch, Reel asks for permission to download five playback
@@ -37,7 +37,7 @@ Project
 https://bobworks-xr.github.io/reel-media-player/
 
 Source code and build instructions
-https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.0
+https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.1
 
 Reel is free software under the GNU General Public License, version 3
 or later. See Licenses for the full terms and third-party notices.

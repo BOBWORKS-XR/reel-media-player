@@ -150,7 +150,62 @@ internal sealed partial class MainWindow
         CaptureApp("home");
         Record("Optical letters: "+string.Join(",",Discs.Drives()));
         if(mode=="home")return;
+        if(mode=="all")CheckDiscStartup();
         await Functional(fixture,mode);
+    }
+    private void CheckDiscStartup()
+    {
+        var probe=new DiscStartup();
+        probe.Probing(ProbeStep.Index);
+        Check(probe.Check(14999,true,true,new()).failure==null &&
+            probe.Check(15000,true,true,new()).failure?.Contains("index")==true,"timeout identifies the pending Windows disc operation");
+        var source=new DiscSource("private-root",DiscKind.BluRay,"private-title","private-path",[],true,null);
+        var playerState=new PlaybackState{Status="Playing",Titles=[new Choice(0,"private-title")],
+            AudioTracks=[new Choice(-1,"Off")],UsesAacs=true};
+        DiscStartup Open()
+        {
+            var attempt=new DiscStartup();
+            attempt.Open(source);
+            attempt.Check(500,false,true,playerState);
+            return attempt;
+        }
+        var waiting=Open();
+        Check(!waiting.HasOutput(playerState) && waiting.Check(8499,false,true,playerState).failure==null &&
+            waiting.Check(8500,false,true,playerState).failure?.Contains("AACS")==true,
+            "Playing with a title and an Off entry is not playable media");
+        Check(Open().Check(8500,false,true,playerState with {DecodedVideo=1,DecodedAudio=1}).failure?.Contains("AACS")==true,
+            "a stream header alone cannot extend the no-stream deadline");
+        Check(waiting.Check(8500,false,true,playerState with {StartupHint="Specific error"}).failure=="Specific error",
+            "reader error takes precedence over a generic timeout");
+        Check(!waiting.Finish("Timed out",playerState,false).Contains("private-"),"disc timing omits paths and titles");
+        var paused=Open();
+        paused.Check(5000,false,true,playerState with {Status="Paused"});
+        Check(paused.Check(30000,false,true,playerState with {Status="Paused"}).failure==null &&
+            paused.Check(30001,false,true,playerState).failure==null &&
+            paused.Check(33500,false,true,playerState).failure==null && paused.Check(33501,false,true,playerState).failure!=null,
+            "a pause before the first frame preserves both startup deadlines");
+        var tracks=Open();
+        var video=playerState with {HasVideo=true};
+        Check(tracks.Check(8500,false,true,video).failure==null &&
+            tracks.Check(25000,false,true,video).failure?.Contains("decoder")==true,"tracks without output have a decoder deadline");
+        Check(!tracks.HasOutput(video with {DecodedVideo=1,DecodedAudio=1}) &&
+            tracks.HasOutput(video with {DisplayedPictures=1}) &&
+            tracks.HasOutput(new PlaybackState{DecodedAudio=2,Time=50}),"startup accepts actual picture or advancing audio");
+        Check(Player.BluRayDiagnostic("Disc is using AACS")==null &&
+            Player.BluRayDiagnostic("This disc seems to be encrypted")?.Contains("encrypted")==true &&
+            Player.BluRayDiagnostic("AACS MMC failed")?.Contains("communication")==true,
+            "AACS detection alone is not an error");
+
+        startup=probe;opening=true;
+        UpdateState();
+        Check(home.Visible && home.Title.Contains("index") && home.Detail.Contains("Ctrl+S"),"pending stage and stop shortcut visible");
+        CaptureApp("pending-index");
+        Key(Keys.Control|Keys.S);
+        Check(startup==null && !opening && disc.Visible,"stop clears pending startup");
+        Fail(waiting.Check(8500,false,true,playerState).failure!);
+        Check(home.Visible && dismiss.Visible && home.Detail.Contains("AACS"),"timed out disc reports protection issue on the player");
+        CaptureApp("protected-timeout");
+        Key(Keys.Escape);
     }
     [DllImport("user32.dll")]private static extern bool PostMessage(nint hwnd,uint message,nint w,nint l);
     public override bool PreProcessMessage(ref Message msg)
@@ -448,14 +503,33 @@ internal sealed partial class MainWindow
                 finally{Marshal.FreeHGlobal(volume);}
             }
             // Drive letters below are only attached to in-memory items backed by the local fixture.
+            var pending=new DiscStartup();
+            pending.Probing(ProbeStep.Index);
+            var reader=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var localRoot=Path.GetPathRoot(FileAt("Sample.mp4"))!;
+            reads.Add(([localRoot],pending,reader.Task));
+            UpdateState();
+            Check(home.Detail.Contains("Releasing") && !ReleaseOf(localRoot).IsCompleted && ReleaseOf(fake).IsCompleted,
+                "pending Windows read keeps only its own drive busy");
             LoadPaths([FileAt("Sample.mp4")]);
+            Check(opening && home.Title.Contains("previous disc read"),"retry waits for the previous read");
+            Key(Keys.Control|Keys.S);
+            reads.Clear();reader.SetResult();
+            await Task.Yield();
+            Check(!opening && !active && ReleaseOf(localRoot).IsCompleted,"cancelled retry stays cancelled after release");
+            items.Add(new Item(FileAt("Sample.mp4"),"Simulated disc"){OpticalRoot=fake});
+            StartItem(0);
             await Until(()=>VisibleVideo(),"swap baseline",20000);
+            var released=ReleaseOf(fake);
+            Check(!released.IsCompleted,"native reader owns the simulated drive during playback");
+            items[index]=current=current! with { OpticalRoot=null };
             items.Add(new Item(FileAt("Sample.mp4"),"Simulated disc"){OpticalRoot=fake});
             Change(true);
             Check(active && items.Count==1 && items[0].OpticalRoot==null,"remove stale disc from queue while local file continues");
             items[index]=current=current! with { OpticalRoot=fake };
             Change(true);
             await Until(()=>!active && player.Snapshot().Status=="Stopped" && items.Count==0,"simulated active disc removal releases media");
+            Check(released.IsCompleted && player.ActiveDrive==null,"native stop releases the drive for export and replay");
             Change(false);await Task.Delay(180);
             Check(!active && items.Count==0,"arrival does not auto-play a disc");
             // Use only the generated local control in the fixture tree.
@@ -478,7 +552,8 @@ internal sealed partial class MainWindow
             // Zero-byte synthetic marker. No disc data or cryptographic material.
             File.WriteAllBytes(Path.Combine(marker,"Unit_Key_RO.inf"),[]);
             LoadPaths([testDir]);
-            await Until(()=>fault?.Contains("couldn't read this Blu-ray")==true && !active,"engine rejects deliberately invalid Blu-ray metadata");
+            await Until(()=>fault!=null && !active,"engine rejects deliberately invalid Blu-ray metadata");
+            Check(fault!.Contains("AACS") || fault.Contains("protection metadata"),"invalid marker identifies protection issue");
             CaptureApp("protection");Key(Keys.Escape);
         }
         if(mode is "all" or "files")

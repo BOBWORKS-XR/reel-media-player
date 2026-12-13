@@ -20,10 +20,16 @@ internal static class Sources
     internal static bool Subtitle(string path)=>SubExt.Contains(Ext(path));
 
     // Run on a worker only. Folder opens queue the immediate files in natural filename order.
-    internal static List<Item> Resolve(IEnumerable<string> paths,CancellationToken cancel)
+    internal static List<Item> Resolve(IEnumerable<string> paths,CancellationToken cancel,
+        string[]? opticalDrives=null,Action<ProbeStep>? step=null)
     {
         var items=new List<Item>();
-        var drives=Discs.Drives();
+        var drives=opticalDrives??Discs.Drives();
+        void Report(ProbeStep point)
+        {
+            cancel.ThrowIfCancellationRequested();
+            step?.Invoke(point);
+        }
         foreach(var input in paths)
         {
             cancel.ThrowIfCancellationRequested();
@@ -34,13 +40,13 @@ internal static class Sources
                 string rest=path[drive.Length..];
                 if(rest=="" || rest.Split('\\')[0].ToUpperInvariant() is "BDMV" or "VIDEO_TS" || Ext(path).Equals("cda",StringComparison.OrdinalIgnoreCase))
                 {
-                    AddDisc(items,drive);
+                    AddDisc(items,drive,Report);
                     continue;
                 }
             }
             if(Directory.Exists(path))
             {
-                if(Discs.LooksLikeDiscFolder(path)){AddDisc(items,path);continue;}
+                if(Discs.LooksLikeDiscFolder(path)){AddDisc(items,path,Report);continue;}
                 var folderItems=new List<Item>();
                 foreach(string file in Directory.EnumerateFiles(path))
                 {
@@ -52,7 +58,7 @@ internal static class Sources
                 items.AddRange(folderItems);
             }
             else if(Path.GetFileName(path).ToUpperInvariant() is "VIDEO_TS.IFO" or "INDEX.BDMV" or "INDEX.BDM" or "MOVIEOBJECT.BDMV")
-                AddDisc(items,path);
+                AddDisc(items,path,Report);
             else if(File.Exists(path))items.Add(new Item(path,Path.GetFileName(path)){OpticalRoot=drive});
             else throw new FileNotFoundException("The selected file or folder is missing or inaccessible.");
         }
@@ -60,9 +66,9 @@ internal static class Sources
         return items;
     }
 
-    private static void AddDisc(List<Item> items,string path)
+    private static void AddDisc(List<Item> items,string path,Action<ProbeStep> step)
     {
-        DiscSource disc=Discs.Probe(path);
+        DiscSource disc=Discs.Probe(path,step);
         if(string.IsNullOrEmpty(disc.Mrl))
             throw new InvalidDataException($"{disc.Label}  ·  "+(disc.Warning??"This disc requires a licensed player."));
         string? drive=disc.IsPhysical ? disc.Root:null;
