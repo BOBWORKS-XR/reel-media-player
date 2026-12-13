@@ -105,6 +105,10 @@ internal sealed partial class MainWindow
         Row(rows,"Open file…",OpenFiles,"Ctrl+O");
         Row(rows,"Open folder…",OpenFolder,"Ctrl+Shift+O");
         Line(rows);DriveItems(rows);Line(rows);
+        if(database!=null)Row(rows,"Disc database…",()=>{
+            using var settings=new DatabaseWindow(database,false);
+            settings.ShowDialog(this);
+        });
         Row(rows,"Export…",OpenExport,"Ctrl+E");
         Row(rows,"Keyboard shortcuts",Shortcuts,"F1");
         Row(rows,"Exit",Close,"Alt+F4");

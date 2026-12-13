@@ -126,6 +126,13 @@ internal sealed partial class MainWindow
         header.Invalidate();
         if(current.Disc is {} discSource)
         {
+            // Only the native title reader takes a per-open configuration.
+            if(discSource is {IsPhysical:true,Kind:DiscKind.BluRay,HasProtectionIndicators:true,
+               PlaybackServer:false,FreshTitle:false} && database?.ActivePath!=null)
+            {
+                discSource=discSource with {FreshTitle=true};
+                current=current with {Disc=discSource};
+            }
             startup=attempt??new DiscStartup();
             startup.Open(discSource);
         }

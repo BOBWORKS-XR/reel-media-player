@@ -7,6 +7,44 @@ internal static class NativeTitles
 {
     private const string Library = "Reel.TitleReader.dll";
 
+    // BLURAY_DISC_INFO is owned by libbluray. Read only the four status
+    // fields, never the disc ID, name or other provider data. These are the
+    // offsetof values from the pinned 1.5.0 x64 header (sizeof = 200).
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    private static extern nint bd_get_disc_info(nint disc);
+
+    internal static AacsStatus Protection(nint disc)
+    {
+        nint info = bd_get_disc_info(disc);
+        if (info == 0 || Marshal.ReadByte(info,174) != 1) return default;
+        return new(true, Marshal.ReadByte(info,175) == 1, Marshal.ReadByte(info,176) == 1,
+            Marshal.ReadInt32(info,180));
+    }
+
+    internal readonly record struct AacsStatus(bool Detected, bool Loaded, bool Handled, int Code)
+    {
+        // An unsuccessful reader initialization is a hint, not a playback
+        // veto. A drive or provider can still supply usable video.
+        internal string? Hint(bool server)
+        {
+            if (!Detected || Handled) return null;
+            // Discs.FailureMessage only forwards trusted "Reel " messages.
+            if (!Loaded) return "Reel could not load the AACS reader. Check that the complete Reel folder is available.";
+            if (server) return "Reel could not open this AACS-protected title with the optional playback server.";
+            // Stock libaacs 0.12.0, src/libaacs/aacs.h. A missing configuration
+            // does not establish which version of AACS is on the disc.
+            return Code switch
+            {
+                -2 => "Reel found no usable AACS configuration (-2). Check Media → Disc database.",
+                -10 => "Reel does not support this disc’s AACS version with the current configuration (-10).",
+                -6 or -7 => "Reel could not complete AACS communication with the drive. Check its connection and close other disc players.",
+                -1 => "Reel could not read the disc's AACS protection information.",
+                _ => $"Reel could not open this protected title (AACS error {Code})."
+            };
+        }
+    }
+
     // libbluray 1.5.0 bluray.h: BLURAY_TITLE_INFO and BLURAY_TITLE_CHAPTER.
     // The final chapter_name pointer is part of the array stride as of 1.5.0.
     [StructLayout(LayoutKind.Sequential)]

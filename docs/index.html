@@ -41,9 +41,9 @@
       "description": "A free, open-source media player for Windows with DVD, Blu-ray, local video and audio playback.",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "Windows x64",
-      "softwareVersion": "1.3.2",
+      "softwareVersion": "1.4.0",
       "url": "https://bobworks-xr.github.io/reel-media-player/",
-      "downloadUrl": "https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.2/Reel-1.3.2-win-x64.zip",
+      "downloadUrl": "https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-win-x64.zip",
       "screenshot": "https://bobworks-xr.github.io/reel-media-player/assets/reel-windows.png",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -69,10 +69,10 @@
         <p class="eyebrow">Open source <span>·</span> Windows x64</p>
         <h1 id="headline">Play discs<br> and files<br> <em>on Windows.</em></h1>
         <p class="summary">Reel is a free media player for DVDs, Blu-rays, MKV, MP4 and music. No accounts, subscriptions or ads, even when you pause.</p>
-        <a class="download" href="https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.2/Reel-1.3.2-win-x64.zip">
+        <a class="download" href="https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-win-x64.zip">
           <span aria-hidden="true">↓</span> Download for Windows
         </a>
-        <p class="caption"><a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.2">v1.3.2</a> · Unsigned ZIP · <a href="#start">First launch setup</a></p>
+        <p class="caption"><a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.4.0">v1.4.0</a> · Unsigned ZIP · <a href="#start">First launch setup</a></p>
       </div>
       <fieldset class="gallery">
         <legend class="hidden">Choose a Reel screenshot</legend>
@@ -109,6 +109,7 @@
         <li>
           <h3>Run Reel.exe</h3>
           <p>Choose <strong>Download and open</strong> to get about 199 MB of playback libraries from NuGet and MSYS2. Reel checks each package before extraction. After setup you can play offline.</p>
+          <p>Reel then offers an optional <a href="#database">Blu-ray database</a>. Choose <strong>Skip</strong> to keep your current setup.</p>
         </li>
         <li>
           <h3>Open a disc or file</h3>
@@ -147,6 +148,12 @@
           <p>No. Reel plays compatible titles directly and skips interactive menus. It declines physical DVDs that report CSS protection or unreadable protection data. Protected Blu-ray and 4K UHD playback depends on your drive, disc and playback environment.</p>
           <p>The Windows ZIP includes a title reader that keeps compatible Blu-ray video in sync with the playback clock during playback and after seeking. Reel includes no commercial decryption license or disc keys. HDR passthrough and Dolby Vision remain unverified.</p>
         </details>
+        <details id="database">
+          <summary>How does the optional Blu-ray database work?</summary>
+          <p>For some protected Blu-ray and 4K UHD editions, Reel can use a separate playback database from <a href="https://fvonline-db.bplaced.net/">FindVUK</a> without MakeMKV. Use it only for discs you own where local law permits. Compatibility varies by drive and edition.</p>
+          <p>Reel contacts FindVUK only after you acknowledge the notice and choose <strong>Download database</strong>. The download goes directly to your PC. Reel sends no disc identifiers. The ZIP has no verified publisher signature.</p>
+          <p>Go to <strong>Media → Disc database</strong> to check now, switch off daily startup checks or disable Reel’s copy. These settings apply to physical disc playback. Export uses its own configuration.</p>
+        </details>
         <details>
           <summary>What if I can see the chapters but the movie won't start?</summary>
           <p>Reel shows which step is taking time and reports when a title opens without playable audio or video. A protected disc can expose its chapter list even when the reader cannot decode the movie. Press <kbd>Ctrl</kbd> + <kbd>S</kbd> to stop and wait for the drive to finish closing before changing discs.</p>
@@ -163,7 +170,7 @@
         </details>
         <details>
           <summary>How can I verify the download?</summary>
-          <p>The Windows ZIP is unsigned. Compare its SHA-256 hash with the checksum on the <a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.2">GitHub release</a>. You can also review the <a href="https://github.com/BOBWORKS-XR/reel-media-player#build-from-source">source code and build instructions</a> and build Reel yourself.</p>
+          <p>The Windows ZIP is unsigned. Compare its SHA-256 hash with the checksum on the <a href="https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.4.0">GitHub release</a>. You can also review the <a href="https://github.com/BOBWORKS-XR/reel-media-player#build-from-source">source code and build instructions</a> and build Reel yourself.</p>
         </details>
       </div>
     </section>

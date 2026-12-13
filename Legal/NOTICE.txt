@@ -43,4 +43,9 @@ https://download.videolan.org/pub/videolan/libbluray/1.5.0/
 
 FFmpeg, FFprobe and bdtools are optional external command-line programs.
 They are acquired separately and are not included in the release.
-No movie data, disc credentials or commercial playback licenses are provided.
+The release contains no movie data, disc credentials or commercial playback licenses.
+
+The optional playback database is a separate third-party download from
+https://fvonline-db.bplaced.net/ after the user acknowledges the notice.
+This changing data file has no pinned digest or verified publisher signature.
+Only use it for discs you own where local law permits.

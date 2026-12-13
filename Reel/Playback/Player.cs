@@ -40,6 +40,7 @@ public sealed class Player : IDisposable
     private MediaPlayer? _player;
     private Media? _media;
     private DiscInput? _discInput;
+    internal Func<string?>? DatabasePath { get; init; }
     // A direct disc seek reopens VLC on the same playlist. Keep only the
     // user's explicit choices, even if another seek precedes track discovery.
     private sealed class TitleChoices
@@ -368,10 +369,9 @@ public sealed class Player : IDisposable
         if (freshRoot != null && signals.BluRay)
         {
             _titleChoices = new();
-            signals.UsesAacs = true;
             var input = _discInput = new DiscInput(Log);
             bool Cancelled() => _generation != Volatile.Read(ref _requested);
-            if (!input.Load(freshRoot, Cancelled))
+            if (!input.Load(freshRoot, Cancelled, DatabasePath?.Invoke()))
             {
                 if (!Cancelled()) Finish("Error",input.Error ?? "Reel could not start the Blu-ray title reader.");
                 return;
@@ -393,7 +393,10 @@ public sealed class Player : IDisposable
 
     private void PlayTitle(DiscInput input, Signals signals)
     {
-        Publish(Blank("Opening") with { UsesAacs=true, Title=input.Index, Titles=input.Titles,
+        signals.UsesAacs = input.Protection.Detected;
+        signals.Hint = input.ReaderHint;
+        Publish(Blank("Opening") with { UsesAacs=signals.UsesAacs, StartupHint=signals.Hint,
+            ReaderErrorCode=input.ReaderHint == null ? null : input.Protection.Code, Title=input.Index, Titles=input.Titles,
             Chapters=input.Chapters, Time=input.Offset, Length=input.Duration });
         _media = new Media(_vlc!,input);
         _media.AddOption(":demux=ts");
@@ -425,7 +428,7 @@ public sealed class Player : IDisposable
             return;
         }
         _pauseRequested = _pausePending = paused;
-        var signals = _signals = new Signals(_generation,true) { UsesAacs=true };
+        var signals = _signals = new Signals(_generation,true);
         PlayTitle(input, signals);
     }
 
@@ -512,6 +515,9 @@ public sealed class Player : IDisposable
         if (_discInput?.Error is string failure) { Finish("Error",failure); return; }
         var state = p.State;
         var stats = _media!.Statistics;
+        if (_discInput?.ReaderHint is string hint && signals.Hint == hint &&
+            (stats.DisplayedPictures > 0 || (stats.DecodedVideo == 0 && stats.DecodedAudio > 1 && p.Time > 0)))
+            signals.Hint = null;
         var next = _current with
         {
             Status = state == VLCState.NothingSpecial ? "Opening" : state.ToString(),

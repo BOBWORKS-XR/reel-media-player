@@ -105,6 +105,8 @@ internal sealed class DiscStartup
 
     internal string Finish(string outcome,PlaybackState state,bool save)
     {
+        if (state.ReaderErrorCode is int code && state.StartupHint != null && !HasOutput(state))
+            Mark($"AACS reader initialization code={code}");
         Mark($"{outcome}, AACS={state.UsesAacs}, reader hint={state.StartupHint!=null}, bytes={state.InputBytes}, audio={state.DecodedAudio}, video={state.DecodedVideo}, pictures={state.DisplayedPictures}");
         string report;
         lock(events)report=string.Join(Environment.NewLine,events);

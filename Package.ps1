@@ -25,10 +25,10 @@ if ($includeReader) {
     }
 }
 if (!$Destination) {
-    $name = if ($includeReader) { 'Reel-1.3.2-win-x64.zip' } else { 'Reel-1.3.2-basic-win-x64.zip' }
+    $name = if ($includeReader) { 'Reel-1.4.0-win-x64.zip' } else { 'Reel-1.4.0-basic-win-x64.zip' }
     $Destination = Join-Path $PSScriptRoot "dist\$name"
 }
-if (!$includeReader -and [IO.Path]::GetFileName($Destination) -eq 'Reel-1.3.2-win-x64.zip') {
+if (!$includeReader -and [IO.Path]::GetFileName($Destination) -eq 'Reel-1.4.0-win-x64.zip') {
     throw 'The Windows release requires Build.ps1 -WithTitleReader.'
 }
 $Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
@@ -40,7 +40,7 @@ foreach ($path in @($Destination, $sums)) {
 }
 
 $readme = @'
-Reel 1.3.2 for Windows x64
+Reel 1.4.0 for Windows x64
 
 Extract the entire ZIP to a writable folder and run Reel\Reel.exe.
 On first launch, Reel asks for permission to download five playback
@@ -49,6 +49,9 @@ Reel folder together when moving the player. Setup requires a recent Windows
 system tar.exe with Zstandard support. Allow 500 MB free during setup.
 
 Press Ctrl+O to open a file, Ctrl+D to open a disc or F for fullscreen.
+With the stock title reader, Media > Disc database controls the optional
+FindVUK download. Use it only if you own the discs and local law allows it.
+Skip keeps your current setup. Availability varies by disc edition.
 Ctrl+E opens export options. Optional encoders are separate downloads.
 Read the compatibility notes and export guide on the project site.
 
@@ -56,7 +59,7 @@ Project
 https://bobworks-xr.github.io/reel-media-player/
 
 Source code and build instructions
-https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.2
+https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.4.0
 
 Reel is free software under the GNU General Public License, version 3
 or later. See Licenses for the full terms and third-party notices.

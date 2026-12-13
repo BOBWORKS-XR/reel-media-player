@@ -7,6 +7,22 @@ using Reel.Optical;
 
 namespace Reel;
 
+// Never use a network connection or a real user's database in the window suite.
+internal sealed class DatabaseFixture : System.Net.Http.HttpMessageHandler
+{
+    protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(
+        System.Net.Http.HttpRequestMessage request,CancellationToken cancel)
+    {
+        using var data=new MemoryStream();
+        using(var zip=new System.IO.Compression.ZipArchive(data,System.IO.Compression.ZipArchiveMode.Create,true))
+        using(var text=new StreamWriter(zip.CreateEntry("keydb.cfg").Open()))
+            text.WriteLine("0x"+new string('0',40)+" = Generated title | D | 2024-01-01");
+        var content=new System.Net.Http.ByteArrayContent(data.ToArray());
+        content.Headers.LastModified=DateTimeOffset.UtcNow;
+        return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=content});
+    }
+}
+
 internal static class WindowTest
 {
     internal static string Target="";
@@ -24,7 +40,9 @@ internal static class WindowTest
         {
             ApplicationConfiguration.Initialize();
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
-            using var w=new MainWindow([],Record);
+            using var fake=new DatabaseFixture();
+            var db=new DiscDatabase(Path.Combine(Target,"Reel QA – 字幕"),fake);
+            using var w=new MainWindow([],Record,db);
             w.Shown+=(_,_)=>w.BeginInvoke(async ()=>{
                 try {await w.RunTest(args[0],args[2]);result=0;}
                 catch(Exception e){Record("FAIL "+e);}
@@ -54,13 +72,20 @@ internal sealed partial class MainWindow
     [DllImport("user32.dll")]private static extern bool GetClientRect(nint hwnd,out Rectangle rect);
     private async Task CheckExportColors(ComboBox box,string name)
     {
-        static Bitmap Capture(nint handle)
+        static Bitmap Capture(nint handle,bool popup=false)
         {
             if(!GetClientRect(handle,out var rect) || rect.Width<=0 || rect.Height<=0)throw new Exception("Missing list rectangle");
             var image=new Bitmap(rect.Width,rect.Height);
             using var g=Graphics.FromImage(image);
             var dc=g.GetHdc();
-            try { if(!PrintWindow(handle,dc,3))throw new Exception("Export choices capture failed"); }
+            try
+            {
+                // PrintWindow can capture a partly painted popup on a private desktop.
+                // Ask the native list to render all its client rows directly to this DC.
+                const int WM_PRINTCLIENT=0x0318, PRF_CLIENT=4, PRF_ERASEBKGND=8;
+                if(popup)SendMessage(handle,WM_PRINTCLIENT,dc,PRF_CLIENT|PRF_ERASEBKGND);
+                else if(!PrintWindow(handle,dc,3))throw new Exception("Export choices capture failed");
+            }
             finally { g.ReleaseHdc(dc); }
             return image;
         }
@@ -74,7 +99,7 @@ internal sealed partial class MainWindow
             await Until(()=>box.DroppedDown,name+" opened");
             var info=new ListInfo{Size=Marshal.SizeOf<ListInfo>()};
             if(!GetComboBoxInfo(box.Handle,ref info))throw new Exception("Missing export choices");
-            using var list=Capture(info.List);
+            using var list=Capture(info.List,popup:true);
             list.Save(Path.Combine(WindowTest.Target,name+"-list.png"));
             Check(IsUi(field.GetPixel(field.Width-box.U(50),field.Height/2)),name+" has a dark field");
             Check(IsUi(field.GetPixel(field.Width-box.U(5),field.Height/2)) &&
@@ -150,9 +175,51 @@ internal sealed partial class MainWindow
         CaptureApp("home");
         Record("Optical letters: "+string.Join(",",Discs.Drives()));
         if(mode=="home")return;
-        if(mode=="all")CheckDiscStartup();
+        if(mode=="all")
+        {
+            CheckDiscStartup();
+            await CheckDatabaseDialog();
+        }
         await Functional(fixture,mode);
     }
+    private async Task CheckDatabaseDialog()
+    {
+        static Button ButtonNamed(Form window,string name)=>window.Controls.OfType<Button>().Single(b=>b.Text==name);
+        static void SavePicture(Form w,string name)
+        {
+            using var image=new Bitmap(w.Width,w.Height);
+            using var g=Graphics.FromImage(image);
+            var hdc=g.GetHdc();
+            try{if(!PrintWindow(w.Handle,hdc,2))throw new Exception("Dialog capture failed");}
+            finally{g.ReleaseHdc(hdc);}
+            image.Save(Path.Combine(WindowTest.Target,name+".png"));
+        }
+        using(var setup=new DatabaseWindow(database!,true))
+        {
+            setup.Show(this);
+            var options=setup.Controls.OfType<CheckBox>().OrderBy(c=>c.TabIndex).ToArray();
+            var submit=ButtonNamed(setup,"Download database");
+            Check(!options[0].Checked && options[1].Checked && !submit.Enabled &&
+                database!.Choice==DatabaseChoice.Undecided,"opt-in required even with automatic updates selected");
+            submit.PerformClick();
+            Check(database!.ActivePath==null,"disabled button cannot start a download");
+            options[1].Checked=false;
+            options[0].Checked=true;
+            Check(submit.Enabled && !options[1].Checked,"consent respects manual update choice");
+            SavePicture(setup,"database-consent");
+            submit.PerformClick();
+            await Until(()=>setup.DialogResult==DialogResult.OK,"generated database installed",5000);
+            Check(database.Choice==DatabaseChoice.Manual && database.ActivePath!=null,"manual database ready");
+            setup.Close();
+        }
+        using var settings=new DatabaseWindow(database!,false);
+        settings.Show(this);
+        Check(ButtonNamed(settings,"Check now").Enabled,"accepted user can check now");
+        SavePicture(settings,"database-settings");
+        ButtonNamed(settings,"Disable database").PerformClick();
+        Check(database!.Choice==DatabaseChoice.Skipped && database.ActivePath==null,"disable restores ordinary playback");
+    }
+
     private void CheckDiscStartup()
     {
         var probe=new DiscStartup();
@@ -196,6 +263,13 @@ internal sealed partial class MainWindow
             Player.BluRayDiagnostic("AACS MMC failed")?.Contains("communication")==true,
             "AACS detection alone is not an error");
 
+        Check(Discs.FailureMessage(source,new NativeTitles.AacsStatus(true,true,false,-2).Hint(false)).Contains("configuration") &&
+            Discs.FailureMessage(source,new NativeTitles.AacsStatus(true,true,false,-10).Hint(false)).Contains("does not support"),
+            "stock reader distinguishes missing configuration from unsupported AACS version");
+        Check(default(NativeTitles.AacsStatus).Hint(false)==null &&
+            new NativeTitles.AacsStatus(true,true,true,-2).Hint(false)==null &&
+            new NativeTitles.AacsStatus(true,true,false,-10).Hint(true)?.Contains("does not support")==false,
+            "clear, handled and optional server titles avoid false stock reader diagnoses");
         var advisory=new DiscStartup();
         var noTitle=new DiscStartup();
         noTitle.Open(source with {DriveAacsCurrent=false,PlaybackServer=true,FreshTitle=true});
@@ -573,6 +647,7 @@ internal sealed partial class MainWindow
                 {
                     using var input=new DiscInput(Record);
                     Check(input.Load(source,()=>false),"verified native reader opens generated UHD title");
+                    Check(!input.Protection.Detected && input.ReaderHint==null,"generated UHD title has no AACS failure");
                     Check(input.Duration==192000 && input.Chapters.Length==4,"native UHD title timing");
                     Check(DiscIo.Install(source)==null,"busy reader prevents conflicting file callbacks");
                     Check(input.PositionAt(48000) && Math.Abs(input.Offset-48000)<1000,"native UHD time seek");

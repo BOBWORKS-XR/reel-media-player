@@ -19,6 +19,9 @@ internal sealed partial class MainWindow : Form
     private readonly List<Item> items=[];
     private readonly string[] initial;
     private readonly Action<string> log;
+    private readonly DiscDatabase? database;
+    private readonly CancellationTokenSource updateStop=new();
+    private Task startupUpdate=Task.CompletedTask;
     private Player player=null!;
     private PlaybackState state=new();
     private Item? current;
@@ -39,8 +42,9 @@ internal sealed partial class MainWindow : Form
     private ContextMenuStrip? popup;
     private readonly record struct WindowStateInfo(FormWindowState State,Rectangle Bounds);
 
-    internal MainWindow(string[] paths,Action<string>? diagnostics=null)
+    internal MainWindow(string[] paths,Action<string>? diagnostics=null,DiscDatabase? database=null)
     {
+        this.database=database;
         initial=paths;
         log=diagnostics??(_=>{});
         saveTiming=diagnostics==null;
@@ -122,8 +126,9 @@ internal sealed partial class MainWindow : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        player=new Player(video.Handle,log);
+        player=new Player(video.Handle,log){DatabasePath=()=>database?.ActivePath};
         player.Prepare();
+        if(database!=null)startupUpdate=database.CheckOnStartupAsync(updateStop.Token);
         timer.Start();
         UpdateState();
         if(initial.Length==0)return;
@@ -280,10 +285,10 @@ internal sealed partial class MainWindow : Form
             e.Cancel=true;
             if(closing)return;
             closing=true;
-            probe?.Cancel();timer.Stop();
+            probe?.Cancel();updateStop.Cancel();timer.Stop();
             popup?.Close();
             await Task.Yield();
-            try{await player.CloseAsync();}
+            try{await Task.WhenAll(player.CloseAsync(),startupUpdate);}
             finally{closed=true;Close();}
             return;
         }
@@ -293,6 +298,7 @@ internal sealed partial class MainWindow : Form
     {
         if(disposing)
         {
+            updateStop.Dispose();
             timer.Dispose();tips.Dispose();mark.Dispose();probe?.Dispose();popup?.Dispose();
             if(player!=null && closed)player.Dispose();
         }

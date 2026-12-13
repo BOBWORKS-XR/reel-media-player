@@ -2,7 +2,7 @@
 
 Reel plays local video, music, DVDs and compatible Blu-ray titles in a native Windows desktop app. Drag in an MKV, open a disc or queue a folder. The picture stays clear of ads and pop-ups, even on pause.
 
-**[Download Reel 1.3.2 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.3.2/Reel-1.3.2-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.3.2) · [Build from source](#build-from-source)
+**[Download Reel 1.4.0 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.4.0) · [Build from source](#build-from-source)
 
 [![Reel fullscreen playing a sunset animation with the compact timeline, chapter controls and subtitles at the bottom](docs/assets/reel-fullscreen.png)](https://bobworks-xr.github.io/reel-media-player/)
 
@@ -10,7 +10,8 @@ Reel plays local video, music, DVDs and compatible Blu-ray titles in a native Wi
 
 1. On a recent x64 version of Windows, extract the **whole ZIP** to a writable folder and run **Reel.exe**. This community build is unsigned.
 2. On first launch, select **Download and open**. Reel fetches about 199 MB of playback libraries from NuGet and MSYS2. It verifies the downloads against pinned SHA-256 digests and extracts them next to the app. Allow 500 MB free during setup. Windows' system `tar.exe` must support Zstandard.
-3. Press **Ctrl+O** to pick files or **Ctrl+D** for an optical drive. **Ctrl+Shift+O** opens a media folder, a DVD's `VIDEO_TS` folder or a Blu-ray's `BDMV` folder.
+3. Read the [optional Blu-ray database notice](#optional-blu-ray-database) or select **Skip** to keep your current setup.
+4. Press **Ctrl+O** to pick files or **Ctrl+D** for an optical drive. **Ctrl+Shift+O** opens a media folder, a DVD's `VIDEO_TS` folder or a Blu-ray's `BDMV` folder.
 
 You can play local media offline after setup. Keep the Reel folder together when moving it. No registration, subscription or separate VLC installation is needed.
 
@@ -24,7 +25,17 @@ You can play local media offline after setup. Keep the Reel folder together when
 | Subtitles | Select embedded captions or drop an external subtitle file onto a video. |
 | Fullscreen | Press **F**. Hover at the bottom center to show controls. Move away to hide them. **Esc** restores the window. |
 
-**Disc compatibility.** Reel plays titles directly and skips interactive disc menus. Physical DVDs reporting CSS or unreadable protection metadata are declined. Protected Blu-ray and 4K UHD playback depends on the disc, drive and playback environment. Reel includes no commercial decryption license, keys or movie content. A working title on one PC doesn't establish compatibility on another. HDR passthrough and Dolby Vision have not been verified.
+**Disc compatibility.** Reel plays compatible unprotected Blu-ray and 4K UHD titles without MakeMKV. A fresh download alone cannot unlock AACS-protected movies. Those discs require a compatible drive and a working playback configuration for that title. Reel includes no commercial decryption license, keys or movie content. Reel skips interactive disc menus and declines physical DVDs reporting CSS or unreadable protection metadata. HDR passthrough and Dolby Vision have not been verified.
+
+### Optional Blu-ray database
+
+The full Windows build with the stock title reader offers a separate first-run choice after playback setup. **Skip** keeps your existing setup and never contacts FindVUK. You can reopen **Media → Disc database** at any time.
+
+The [FindVUK Online Database](https://fvonline-db.bplaced.net/) is maintained by a third party. Use it only for discs you own where local law permits. After you acknowledge the notice and choose **Download database**, Reel requests the English archive directly over HTTPS. The request sends no disc identifiers or local configuration. FindVUK receives normal connection information such as your IP address. Coverage varies by disc edition.
+
+Reel stores a private copy under `%LOCALAPPDATA%\Reel\FindVUK` for direct playback of protected physical Blu-ray titles. The standard reader uses it on the next open. **Disable database** stops checks and restores the default reader configuration on the next open. It leaves the downloaded file on this PC. Other players, export and the separate MakeMKV integration keep their own settings.
+
+Startup updates run in the background at most once per 24 hours. Turn them off for manual updates or select **Check now**. The download has no verified publisher signature. Reel checks the connection, timestamp, archive size, structure, CRC and basic file format before switching copies. A failed transfer leaves the prior copy selected.
 
 ### When a disc takes a long time to start
 
@@ -33,6 +44,8 @@ Reel starts the playback engine in the background. The first launch on a writabl
 The Windows ZIP includes a Blu-ray title reader. On supported physical discs, it reads fresh data from the drive and keeps a single playback session open when you skip or seek. This lets VLC match the movie's timing and pause the source. It can help when playback starts but the picture breaks into blocks. If the reader cannot load, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
 
 The standard player does not require MakeMKV. A separate playback integration supports a verified, app-local MakeMKV 2.1.0 x64 runtime with a valid evaluation or license. Installing MakeMKV elsewhere does not activate that integration. Reel does not install or activate it, and export uses the standard libraries.
+
+The drive can read a movie's chapters even if the player cannot unlock the video. AACS error `-2` means the standard reader found no usable configuration. Error `-10` means the reader cannot handle the disc's AACS version with the current configuration. Neither error indicates disc damage.
 
 To start a file or disc at a specific time, pass one input to Reel. For example, `.\Reel.exe --start-at=00:12:34 --volume=50 film.mkv` starts a video at 12 minutes and 34 seconds with Reel at 50% volume. Disc playback starts at the nearest available seek point. Both options apply only to this launch and leave Windows volume unchanged.
 

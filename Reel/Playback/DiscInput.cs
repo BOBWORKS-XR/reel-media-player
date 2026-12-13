@@ -24,6 +24,8 @@ internal sealed class DiscInput : MediaInput
     private bool firstRead;
     private volatile bool stopping;
     internal volatile string? Error;
+    internal NativeTitles.AacsStatus Protection { get; private set; }
+    internal string? ReaderHint { get; private set; }
     internal Choice[] Titles { get; private set; } = [];
     internal Choice[] Chapters { get; private set; } = [];
     internal int Index { get; private set; }
@@ -53,7 +55,7 @@ internal sealed class DiscInput : MediaInput
         };
     }
 
-    internal bool Load(string root, Func<bool> cancelled)
+    internal bool Load(string root, Func<bool> cancelled, string? databasePath=null)
     {
         using var lease = File.OpenRead(Path.Combine(AppContext.BaseDirectory, Library));
         if (!Available()) return false;
@@ -72,18 +74,22 @@ internal sealed class DiscInput : MediaInput
             Environment.SetEnvironmentVariable("MAKEMKVCON", helper, EnvironmentVariableTarget.Process);
         }
         log(server ? "Opening with the MakeMKV playback server." : "Opening with the standard playback library.");
-        disc = bd_open(root, 0);
+        string? config=!server && databasePath!=null && Discs.TrustedOpticalRuntime() ? databasePath : null;
+        disc = bd_open(root, config);
         log(disc != 0 ? "Blu-ray reader opened." : "Blu-ray reader open failed.");
         if (cancelled()) return false;
         if (disc != 0)
         {
+            Protection = NativeTitles.Protection(disc);
+            ReaderHint = Protection.Hint(server);
+            if (ReaderHint != null) log($"AACS initialization unavailable (code {Protection.Code}). Checking for playable output.");
             count = checked((int)bd_get_titles(disc, 3, 60));
             if (count == 0) count = checked((int)bd_get_titles(disc, 3, 0));
             log($"Blu-ray titles found: {count}.");
             if (!cancelled() && Select(bd_get_main_title(disc))) return true;
         }
-        Error = server ? "Reel could not open this Blu-ray. Check the MakeMKV evaluation or license and drive availability."
-                       : "Reel could not open the main Blu-ray title with the current reader.";
+        Error = ReaderHint ?? (server ? "Reel could not open this Blu-ray. Check the MakeMKV evaluation or license and drive availability."
+                       : "Reel could not open the main Blu-ray title with the current reader.");
         return false;
     }
 
@@ -207,7 +213,8 @@ internal sealed class DiscInput : MediaInput
     private delegate void Reporter(nint message);
     [DllImport(Library), DefaultDllImportSearchPaths(Local)] private static extern void bd_set_debug_handler(Reporter? report);
     [DllImport(Library), DefaultDllImportSearchPaths(Local)] private static extern void bd_set_debug_mask(uint mask);
-    [DllImport(Library), DefaultDllImportSearchPaths(Local)] private static extern nint bd_open([MarshalAs(UnmanagedType.LPUTF8Str)] string root, nint settings);
+    [DllImport(Library), DefaultDllImportSearchPaths(Local)] private static extern nint bd_open(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string root, [MarshalAs(UnmanagedType.LPUTF8Str)] string? settings);
     [DllImport(Library), DefaultDllImportSearchPaths(Local)] private static extern void bd_close(nint disc);
     [DllImport(Library), DefaultDllImportSearchPaths(Local)] private static extern uint bd_get_titles(nint disc, byte flags, uint minimum);
     [DllImport(Library), DefaultDllImportSearchPaths(Local)] private static extern int bd_get_main_title(nint disc);

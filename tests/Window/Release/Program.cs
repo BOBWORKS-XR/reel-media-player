@@ -115,6 +115,26 @@ internal static class Check
         Require(required.All(name=>File.Exists(Path.Combine(folder,name))),"playback libraries installed");
         Require(!Directory.EnumerateDirectories(folder,".reel-setup-*").Any(),"setup staging cleaned up");
     }
+    private static void SkipOptionalDatabase(Process process,uint pid,string profile)
+    {
+        var wait=Stopwatch.StartNew();
+        while(window==0 && wait.Elapsed.TotalSeconds<12 && !process.HasExited)
+        {
+            window=Windows(pid).SingleOrDefault(h=>Title(h)=="Disc database — Reel");
+            if(window==0)Thread.Sleep(40);
+        }
+        Require(window!=0,"full build asks for optional disc consent");
+        Thread.Sleep(150);
+        using(var consent=Capture())consent.Save(Path.Combine(dest,"database.png"),ImageFormat.Png);
+        string folder=Path.Combine(profile,"AppData","Local","Reel","FindVUK");
+        Require(!Directory.Exists(folder),"no database install before acceptance");
+        Press(Keys.Escape);
+        while(IsWindowVisible(window) && wait.Elapsed.TotalSeconds<15)Thread.Sleep(50);
+        Require(!IsWindowVisible(window) && File.Exists(Path.Combine(folder,"preferences.json")) &&
+            !Directory.EnumerateFiles(folder,"*.cfg").Any(),"skipping database saves only the choice");
+        window=0;
+    }
+
     [STAThread]private static int Main(string[] args)
     {
         string exe=args[0],root=args[1];dest=args[2];
@@ -140,6 +160,14 @@ internal static class Check
                         Hash(source)=="F676408E91A5D321ABF8B8D4DFDAE36205C297DAB5C54C3EC519639025F474A2",
                         "verified title reader and matching source included together");
             }
+            // Only the child player sees these fresh known folders. Do not use
+            // or change preferences from the Windows profile running the tests.
+            string profile=Path.Combine(dest,"test-profile");
+            Require(!Directory.Exists(profile),"new profile for the published player");
+            foreach(var section in new[]{"Roaming","Local"})Directory.CreateDirectory(Path.Combine(profile,"AppData",section));
+            Environment.SetEnvironmentVariable("USERPROFILE",profile);
+            Environment.SetEnvironmentVariable("APPDATA",Path.Combine(profile,"AppData","Roaming"));
+            Environment.SetEnvironmentVariable("LOCALAPPDATA",Path.Combine(profile,"AppData","Local"));
             var si=new Startup{size=Marshal.SizeOf<Startup>(),desktop=d.ToString()};
             var cmd=new StringBuilder($"\"{exe}\" \"{Path.Combine(root,"Chapters.mkv")}\"");
             if(!CreateProcess(exe,cmd,0,0,false,0x08000000,0,Path.GetDirectoryName(exe)!,ref si,out var pi))
@@ -149,7 +177,8 @@ internal static class Check
             try
             {
                 if(setup)VerifySetup(p,pi.id,folder);
-                double start=setup?Watch.Elapsed.TotalSeconds:0;
+                if(File.Exists(Path.Combine(folder,"Reel.TitleReader.dll")))SkipOptionalDatabase(p,pi.id,profile);
+                double start=Watch.Elapsed.TotalSeconds;
                 while(window==0 && Watch.Elapsed.TotalSeconds<start+15 && !p.HasExited)
                 {
                     window=Windows(pi.id).FirstOrDefault(h=>Title(h).Contains("Chapters.mkv"));

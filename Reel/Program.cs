@@ -19,7 +19,17 @@ internal static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static void OpenPlayer(string[] args)
     {
-        using var form=new MainWindow(args);
+        DiscDatabase? database=null;
+        if(Playback.DiscInput.Available() && Optical.Discs.TrustedOpticalRuntime())
+        {
+            database=DiscDatabase.ForUser();
+            if(database?.Choice==DatabaseChoice.Undecided)
+            {
+                using var notice=new DatabaseWindow(database,true);
+                notice.ShowDialog();
+            }
+        }
+        using var form=new MainWindow(args,database:database);
         Application.Run(form);
     }
 }

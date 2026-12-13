@@ -19,6 +19,8 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Test optical metadata and drive notifications
         run: dotnet run --project tests/Optical -c Release
+      - name: Test disc database consent and updates offline
+        run: dotnet run --project tests/DiscDatabase -c Release
       - name: Restore pinned dependencies and publish
         shell: pwsh
         run: ./Build.ps1
