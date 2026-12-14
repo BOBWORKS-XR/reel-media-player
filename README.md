@@ -2,18 +2,24 @@
 
 Reel plays local video, music, DVDs and compatible Blu-ray titles in a native Windows desktop app. Drag in an MKV, open a disc or queue a folder. The picture stays clear of ads and pop-ups, even on pause.
 
-**[Download Reel 1.4.0 for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-win-x64.zip)** · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes and checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.4.0) · [Build from source](#build-from-source)
+**[Download the Reel 1.4.0 installer for Windows x64](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-Setup-win-x64.exe)** · 69 MB · [Installer SHA-256](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-Setup-win-x64.exe.sha256)
+
+[Portable ZIP](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-win-x64.zip) · [Website](https://bobworks-xr.github.io/reel-media-player/) · [Release notes](https://github.com/BOBWORKS-XR/reel-media-player/releases/tag/v1.4.0) · [Build from source](#build-from-source)
 
 [![Reel fullscreen playing a sunset animation with the compact timeline, chapter controls and subtitles at the bottom](docs/assets/reel-fullscreen.png)](https://bobworks-xr.github.io/reel-media-player/)
 
 ## Get started
 
-1. On a recent x64 version of Windows, extract the **whole ZIP** to a writable folder and run **Reel.exe**. This community build is unsigned.
-2. On first launch, select **Download and open**. Reel fetches about 199 MB of playback libraries from NuGet and MSYS2. It verifies the downloads against pinned SHA-256 digests and extracts them next to the app. Allow 500 MB free during setup. Windows' system `tar.exe` must support Zstandard.
-3. Read the [optional Blu-ray database notice](#optional-blu-ray-database) or select **Skip** to keep your current setup.
+1. Run the Windows x64 installer. It includes the playback libraries and works offline. You can add a desktop shortcut during setup.
+2. To open files in Reel by default, tick **Make Reel my default media player**. Select **Settings** when installation finishes and confirm the file types in Windows.
+3. Open **Reel Media Player** from the Start menu. Read the [optional Blu-ray database notice](#optional-blu-ray-database) or select **Skip** to keep your current setup.
 4. Press **Ctrl+O** to pick files or **Ctrl+D** for an optical drive. **Ctrl+Shift+O** opens a media folder, a DVD's `VIDEO_TS` folder or a Blu-ray's `BDMV` folder.
 
-You can play local media offline after setup. Keep the Reel folder together when moving it. No registration, subscription or separate VLC installation is needed.
+Both downloads are unsigned. You can play local media offline after setup. No registration, subscription or separate VLC installation is needed.
+
+### Portable version
+
+If you prefer the [portable ZIP](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/Reel-1.4.0-win-x64.zip), verify its [SHA-256 checksum](https://github.com/BOBWORKS-XR/reel-media-player/releases/download/v1.4.0/SHA256SUMS.txt), extract the whole ZIP to a writable folder and run **Reel.exe**. Select **Download and open** to fetch about 199 MB of playback libraries from NuGet and MSYS2. Reel checks the packages against pinned SHA-256 digests. Allow 500 MB of free space and use Windows `tar.exe` with Zstandard support. Keep the folder together when moving Reel.
 
 ## Playback
 
@@ -41,7 +47,7 @@ Startup updates run in the background at most once per 24 hours. Turn them off f
 
 Reel starts the playback engine in the background. The first launch on a writable local drive can take longer while Reel indexes the plugins. Open Disc shows the step in progress and the elapsed time. Press **Ctrl+S** to cancel. If you see **Releasing the drive**, Windows or the playback library is still finishing a read. Reel waits before trying that drive again.
 
-The Windows ZIP includes a Blu-ray title reader. On supported physical discs, it reads fresh data from the drive and keeps a single playback session open when you skip or seek. This lets VLC match the movie's timing and pause the source. It can help when playback starts but the picture breaks into blocks. If the reader cannot load, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+Both Windows downloads include a Blu-ray title reader. On supported physical discs, it reads fresh data from the drive and keeps a single playback session open when you skip or seek. This lets VLC match the movie's timing and pause the source. It can help when playback starts but the picture breaks into blocks. If the reader cannot load, check the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170).
 
 The standard player does not require MakeMKV. A separate playback integration supports a verified, app-local MakeMKV 2.1.0 x64 runtime with a valid evaluation or license. Installing MakeMKV elsewhere does not activate that integration. Reel does not install or activate it, and export uses the standard libraries.
 
@@ -106,6 +112,22 @@ The basic build above uses VLC's built-in Blu-ray support. To include the additi
 ```
 
 The release ZIP and SHA-256 checksum go in `dist`. The ZIP includes Reel, the self-contained .NET runtime, the verified reader DLL with its matching source archive and license notices. Running `./Package.ps1` on a basic build creates a separate ZIP marked `basic`. Both packages obtain the other playback libraries on first use. The [installer source](Reel/DependencyInstaller.cs) lists exact URLs, byte lengths and hashes.
+
+### Build the offline Windows installer
+
+After building `dist/Reader` with the title reader, use [NSIS 3.13](https://nsis.sourceforge.io/Download) and PowerShell 7 on Windows. The installer uses the same pinned packages restored by the build. If the compiler is on PATH you can omit `-MakeNSIS`.
+
+```powershell
+./Build-Installer.ps1 -MakeNSIS 'C:\Program Files (x86)\NSIS\makensis.exe'
+```
+
+The resulting `dist/Reel-1.4.0-Setup-win-x64.exe` and its SHA-256 file are separate from the portable ZIP. Setup includes the playback libraries, the title reader and its source, and the license notices. It excludes personal settings, the optional disc database and export tools.
+
+Setup installs **Reel Media Player** for the current Windows user in `%LOCALAPPDATA%\Programs\Reel`. The desktop shortcut and **Make Reel my default media player** are optional. If you choose the latter, select **Settings** when installation finishes and confirm the file types you want in Windows. You can also search for Reel in **Settings → Apps → Default apps** at any time. [Microsoft documents the confirmation step](https://learn.microsoft.com/en-us/windows/apps/develop/windows-integration/default-apps-platform).
+
+Uninstall through **Settings → Apps → Installed apps → Reel**. The uninstaller leaves your library and profile in place. For unattended setup, use `/S` or `/S /Desktop`. Silent setup never opens Settings or selects defaults.
+
+To check installation, reinstallation, associations and removal in a clean Windows profile, run `./tests/Installer/Smoke.ps1 -Setup ./dist/Reel-1.4.0-Setup-win-x64.exe -Published ./dist/Reader`. This test installs and removes a real per-user copy and refuses to replace an existing installation.
 
 ## Test and contribute
 
